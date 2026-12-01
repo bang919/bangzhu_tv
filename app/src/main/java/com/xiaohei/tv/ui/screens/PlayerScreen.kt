@@ -103,6 +103,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -227,6 +228,15 @@ fun PlayerScreen(
         ExoPlayer.Builder(context, renderers)
             .setMediaSourceFactory(mediaSourceFactory)
             .setTrackSelector(trackSelector)
+            .apply {
+                if (isTv) {
+                    setLoadControl(
+                        DefaultLoadControl.Builder()
+                            .setBufferDurationsMs(50_000, 90_000, 2_500, 5_000)
+                            .build()
+                    )
+                }
+            }
             .build()
             .apply { playWhenReady = true }
     }

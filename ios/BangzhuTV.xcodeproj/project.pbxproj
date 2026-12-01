@@ -1,0 +1,31 @@
+// !$*UTF8*$!
+{archiveVersion = 1; classes = {}; objectVersion = 56; objects = {
+8BF4A28E43F6CF370D3EE1C2 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Models.swift"; sourceTree = "<group>"; };
+487C502A5481E87001E8CC43 = {isa = PBXBuildFile; fileRef = 8BF4A28E43F6CF370D3EE1C2; };
+AD1E98FC8015EC1397943A1F = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HTMLParser.swift"; sourceTree = "<group>"; };
+E24240C013B93CF96A3DEE36 = {isa = PBXBuildFile; fileRef = AD1E98FC8015EC1397943A1F; };
+C9F8E33F400015BCA16FD957 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SiteClient.swift"; sourceTree = "<group>"; };
+05178999A3D5D75D3CD6F852 = {isa = PBXBuildFile; fileRef = C9F8E33F400015BCA16FD957; };
+A9BCA438417D62B8BB39B2EE = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views.swift"; sourceTree = "<group>"; };
+4AF090DF56D724E72C1CAF6A = {isa = PBXBuildFile; fileRef = A9BCA438417D62B8BB39B2EE; };
+DA95F27F2582240F02FF4FFC = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BangzhuTVApp.swift"; sourceTree = "<group>"; };
+3C87A98D94BCA2D5ECD73779 = {isa = PBXBuildFile; fileRef = DA95F27F2582240F02FF4FFC; };
+BDC2DE4383EF1F912EFC263B = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Bridge.h"; sourceTree = "<group>"; };
+7B594B6DB375E1BF3F23CDD6 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
+482182478A3ECD4745BEA917 = {isa = PBXGroup; children = (8BF4A28E43F6CF370D3EE1C2, AD1E98FC8015EC1397943A1F, C9F8E33F400015BCA16FD957, A9BCA438417D62B8BB39B2EE, DA95F27F2582240F02FF4FFC, BDC2DE4383EF1F912EFC263B, 7B594B6DB375E1BF3F23CDD6,); path = BangzhuTV; sourceTree = "<group>"; };
+DFBA7AADE0868074C2861C98 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+38A007151ABE87CC01A5B6E9 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BangzhuTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+FBDC4F23F93125BBEEAE800C = {isa = PBXGroup; children = (38A007151ABE87CC01A5B6E9,); name = Products; sourceTree = "<group>"; };
+B28B7AF69320201D1CF206EB = {isa = PBXGroup; children = (482182478A3ECD4745BEA917, DFBA7AADE0868074C2861C98, FBDC4F23F93125BBEEAE800C,); sourceTree = "<group>"; };
+BCE16DD0260827ECF338C787 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (487C502A5481E87001E8CC43, E24240C013B93CF96A3DEE36, 05178999A3D5D75D3CD6F852, 4AF090DF56D724E72C1CAF6A, 3C87A98D94BCA2D5ECD73779,); runOnlyForDeploymentPostprocessing = 0; };
+7561BFB015D8F536760CB671 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+0189424A5A60FED329FA868E = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+89E1FD6268CC0F221A2BE178 = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SWIFT_VERSION = 5.0; DEBUG_INFORMATION_FORMAT = dwarf; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; }; name = Debug; };
+7082CC0B6FC1282FCEABD07A = {isa = XCBuildConfiguration; baseConfigurationReference = DFBA7AADE0868074C2861C98; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; INFOPLIST_FILE = BangzhuTV/Info.plist; GENERATE_INFOPLIST_FILE = NO; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 1.0.0; TARGETED_DEVICE_FAMILY = "1,2"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "BangzhuTV/Bridge.h"; HEADER_SEARCH_PATHS = "$(SDKROOT)/usr/include/libxml2"; OTHER_LDFLAGS = "$(inherited) -lxml2"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; ENABLE_USER_SCRIPT_SANDBOXING = YES; }; name = Debug; };
+E6DE6C99132752C914FEF632 = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SWIFT_VERSION = 5.0; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O"; }; name = Release; };
+639A7CA24D39909E713B47F7 = {isa = XCBuildConfiguration; baseConfigurationReference = DFBA7AADE0868074C2861C98; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; INFOPLIST_FILE = BangzhuTV/Info.plist; GENERATE_INFOPLIST_FILE = NO; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 1.0.0; TARGETED_DEVICE_FAMILY = "1,2"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "BangzhuTV/Bridge.h"; HEADER_SEARCH_PATHS = "$(SDKROOT)/usr/include/libxml2"; OTHER_LDFLAGS = "$(inherited) -lxml2"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; ENABLE_USER_SCRIPT_SANDBOXING = YES; }; name = Release; };
+862894B703A6DEDF96A9DD6C = {isa = XCConfigurationList; buildConfigurations = (89E1FD6268CC0F221A2BE178, E6DE6C99132752C914FEF632,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+C57128001CE614BF8549D6BB = {isa = XCConfigurationList; buildConfigurations = (7082CC0B6FC1282FCEABD07A, 639A7CA24D39909E713B47F7,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+0E8A3AD980EC179856012B7E = {isa = PBXNativeTarget; buildConfigurationList = C57128001CE614BF8549D6BB; buildPhases = (BCE16DD0260827ECF338C787, 7561BFB015D8F536760CB671, 0189424A5A60FED329FA868E,); buildRules = (); dependencies = (); name = BangzhuTV; productName = BangzhuTV; productReference = 38A007151ABE87CC01A5B6E9; productType = "com.apple.product-type.application"; };
+98F54143AB4E86B28C3AFEE0 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = YES; LastUpgradeCheck = 1520; }; buildConfigurationList = 862894B703A6DEDF96A9DD6C; compatibilityVersion = "Xcode 14.0"; developmentRegion = "zh-Hans"; hasScannedForEncodings = 0; knownRegions = ("zh-Hans", en, Base); mainGroup = B28B7AF69320201D1CF206EB; productRefGroup = FBDC4F23F93125BBEEAE800C; projectDirPath = ""; projectRoot = ""; targets = (0E8A3AD980EC179856012B7E,); };
+}; rootObject = 98F54143AB4E86B28C3AFEE0; }

@@ -1,0 +1,5 @@
+// Copy to Signing.local.xcconfig and enter your own team and unique bundle ID.
+// Find Team ID in your Apple Developer account or select Team in Xcode.
+// Never add account credentials, signing keys or profiles to this file.
+DEVELOPMENT_TEAM =
+PRODUCT_BUNDLE_IDENTIFIER = com.bangzhu.tv.ios

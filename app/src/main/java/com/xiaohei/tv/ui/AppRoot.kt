@@ -271,25 +271,6 @@ fun XiaoheiTvApp(viewModel: MainViewModel) {
         onDispose { }
     }
 
-    if (playerOverlay != null) {
-        PlayerScreen(
-            viewModel = viewModel,
-            initialDetail = playerOverlay.detail,
-            initialSourceIndex = playerOverlay.sourceIndex,
-            initialEpisodeIndex = playerOverlay.episodeIndex,
-            initialPosition = playerOverlay.startPosition,
-            onClose = { overlays = overlays.dropLast(1) },
-            onToggleOrientation = if (!isTv && playerOverlay.detail.providerId == "hongguo") ({ mobileLandscape = !mobileLandscape }) else null,
-            isLandscape = mobileLandscape,
-        )
-        if (message != null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                MessageBar(message!!)
-            }
-        }
-        return
-    }
-
     Box(
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -424,6 +405,21 @@ fun XiaoheiTvApp(viewModel: MainViewModel) {
                 )
                 BusyOverlay(busyLabel)
             }
+        }
+
+        // Keep the tab content composed underneath the player. This preserves
+        // category filters, the current page, and grid scroll when playback closes.
+        if (playerOverlay != null) {
+            PlayerScreen(
+                viewModel = viewModel,
+                initialDetail = playerOverlay.detail,
+                initialSourceIndex = playerOverlay.sourceIndex,
+                initialEpisodeIndex = playerOverlay.episodeIndex,
+                initialPosition = playerOverlay.startPosition,
+                onClose = { overlays = overlays.dropLast(1) },
+                onToggleOrientation = if (!isTv && playerOverlay.detail.providerId == "hongguo") ({ mobileLandscape = !mobileLandscape }) else null,
+                isLandscape = mobileLandscape,
+            )
         }
 
         if (message != null) {

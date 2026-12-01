@@ -12,3 +12,13 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+
+# iOS build products and local signing settings
+ios/.build/
+ios/Signing.local.xcconfig
+**/xcuserdata/
+*.ipa
+*.xcarchive/
+*.mobileprovision
+*.p12
+*.p8

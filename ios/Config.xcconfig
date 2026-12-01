@@ -1,0 +1,5 @@
+// Local signing values are intentionally excluded from version control.
+PRODUCT_BUNDLE_IDENTIFIER = com.bangzhu.tv.ios
+DEVELOPMENT_TEAM =
+CODE_SIGN_STYLE = Automatic
+#include? "Signing.local.xcconfig"
