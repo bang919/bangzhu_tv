@@ -21,7 +21,7 @@ android {
         applicationId = "com.xiaohei.tv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 4
+        versionCode = 5
         versionName = "1.0.3"
 
         ndk {
