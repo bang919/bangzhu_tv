@@ -10,7 +10,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Installs verified modules without replacing the last known good module on failure. */
-internal class InterfaceModuleStore(context: Context, private val registry: ProviderRegistry, transport: okhttp3.OkHttpClient? = null) {
+internal class InterfaceModuleStore(
+    context: Context,
+    private val registry: ProviderRegistry,
+    transport: okhttp3.OkHttpClient? = null,
+    private val bundledVersions: Map<String, Int> = mapOf("hongguo" to 3, "xiaoheimi" to 4),
+) {
     private val app = context.applicationContext
     private val root = File(app.filesDir, "interface-modules").apply { mkdirs() }
     private val prefs = app.getSharedPreferences("interface-modules", Context.MODE_PRIVATE)
@@ -20,9 +25,16 @@ internal class InterfaceModuleStore(context: Context, private val registry: Prov
     private val loader = InterfaceModuleLoader(app)
     val client = if (transport == null) InterfaceUpdateClient(key) else InterfaceUpdateClient(key, transport)
 
-    fun installedVersions(): Map<String, Int> = IDS.associateWith { prefs.getInt("$it.version", 1) }
+    fun installedVersions(): Map<String, Int> = IDS.associateWith { id ->
+        val bundled = bundledVersions.getValue(id)
+        maxOf(bundled, prefs.getInt("$id.version", bundled))
+    }
 
-    suspend fun install(signed: InterfaceUpdateClient.SignedManifest, module: InterfaceModule) = withContext(Dispatchers.IO) {
+    suspend fun install(
+        signed: InterfaceUpdateClient.SignedManifest,
+        module: InterfaceModule,
+        activateNow: Boolean = true,
+    ) = withContext(Dispatchers.IO) {
         val validated = InterfaceManifestReader.read(signed.bytes, signed.signature, key)
         require(module in validated.modules && module.id in IDS && module.version > (installedVersions()[module.id] ?: 1))
         require(HOST_ABI in module.minHostVersion..module.maxHostVersion)
@@ -38,8 +50,10 @@ internal class InterfaceModuleStore(context: Context, private val registry: Prov
                 .putString("${module.id}.signature", Base64.encodeToString(signed.signature, Base64.NO_WRAP))
                 .commit()
             if (!saved) throw IOException("无法保存接口版本")
-            registry.replace(provider)
-            previous?.takeIf { it != candidate.name }?.let { File(root, it).delete() }
+            if (activateNow) {
+                registry.replace(provider)
+                previous?.takeIf { it != candidate.name }?.let { File(root, it).delete() }
+            }
         } catch (problem: Throwable) {
             candidate.delete()
             throw problem
@@ -55,6 +69,7 @@ internal class InterfaceModuleStore(context: Context, private val registry: Prov
                 val manifest = Base64.decode(requireNotNull(prefs.getString("$id.manifest", null)), Base64.NO_WRAP)
                 val signature = Base64.decode(requireNotNull(prefs.getString("$id.signature", null)), Base64.NO_WRAP)
                 val entry = InterfaceManifestReader.read(manifest, signature, key).modules.single { it.id == id }
+                require(entry.version > bundledVersions.getValue(id))
                 require(entry.version == prefs.getInt("$id.version", 1) && HOST_ABI in entry.minHostVersion..entry.maxHostVersion)
                 val file = File(root, fileName)
                 val digest = MessageDigest.getInstance("SHA-256")
@@ -76,9 +91,14 @@ internal class InterfaceModuleStore(context: Context, private val registry: Prov
                 prefs.edit().remove("$id.file").remove("$id.version").remove("$id.manifest").remove("$id.signature").apply()
             }
         }
+        val savedNames = IDS.mapNotNull { prefs.getString("$it.file", null) }.toSet()
+        root.listFiles()?.forEach { file ->
+            if (file.name.matches(MODULE_FILE_NAME) && file.name !in savedNames) file.delete()
+        }
     }
 
     companion object {
+        private val MODULE_FILE_NAME = Regex("(hongguo|xiaoheimi)-[0-9]+\\.zip")
         const val HOST_ABI = 3
         val IDS = listOf("hongguo", "xiaoheimi")
     }

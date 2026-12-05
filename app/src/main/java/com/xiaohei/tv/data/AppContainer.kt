@@ -29,5 +29,5 @@ class AppContainer(context: Context) {
     internal val interfaceModules = InterfaceModuleStore(appContext, providers)
     val historyDao = HistoryDatabase.get(appContext).historyDao()
     val settings = SettingsStore(appContext)
-    val clash = ClashController(appContext)
+    val clash = ClashController(appContext, http::onNetworkChanged)
 }

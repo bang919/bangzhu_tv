@@ -95,6 +95,7 @@ fun XiaoheiTvApp(viewModel: MainViewModel) {
     val allHistory by viewModel.history.collectAsStateWithLifecycle()
     val history = allHistory.filter { it.providerId != "gaze" }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val vpnSettingsVisible = vpnUnlocked || settings.vpnConfigured
     val clashStatus by viewModel.clashStatus.collectAsStateWithLifecycle()
     val interfaceUpdateCount by viewModel.interfaceUpdateCount.collectAsStateWithLifecycle()
     val interfaceGeneration by viewModel.interfaceGeneration.collectAsStateWithLifecycle()
@@ -115,7 +116,7 @@ fun XiaoheiTvApp(viewModel: MainViewModel) {
     val activity = LocalContext.current as? MainActivity
     val isTv = activity?.isTvDevice == true
     val gestureEnabled = rememberUpdatedState(
-        tab == MainTab.HOME && overlays.isEmpty() && !vpnUnlocked
+        tab == MainTab.HOME && overlays.isEmpty() && !vpnSettingsVisible
     )
     DisposableEffect(activity) {
         activity?.keyEventObserver = { keyCode, repeatCount ->
@@ -295,14 +296,14 @@ fun XiaoheiTvApp(viewModel: MainViewModel) {
                     onOpenSearch = { searchState.reset(); overlays = listOf(Overlay.Search) },
                     onOpenHistory = { overlays = emptyList(); tab = MainTab.HISTORY },
                     onOpenSettings = { overlays = emptyList(); tab = MainTab.SETTINGS },
-                    settingsVisible = vpnUnlocked,
+                    settingsVisible = vpnSettingsVisible,
                     providers = viewModel.providerInfos.filter { it.id != "gaze" },
                     activeProviderId = activeProviderId,
                     onSelectProvider = { if (it != activeProviderId) { viewModel.setProvider(it); tab = MainTab.HOME } },
                     interfaceUpdateAvailable = interfaceUpdateCount > 0,
                     onUpdateInterfaces = { scope.launch { busyLabel = "正在更新接口…"; val result = viewModel.updateInterfaces(); busyLabel = null; showMessage(result.fold({ if (it > 0) "接口更新成功" else "接口已是最新版本" }, { it.friendlyMessage() })) } },
                     onLogoClick = {
-                        if (tab == MainTab.HOME && overlays.isEmpty() && !vpnUnlocked) {
+                        if (tab == MainTab.HOME && overlays.isEmpty() && !vpnSettingsVisible) {
                             logoTaps++
                             if (logoTaps >= 10) { vpnUnlocked = true; logoTaps = 0 }
                         }
@@ -312,7 +313,7 @@ fun XiaoheiTvApp(viewModel: MainViewModel) {
                     tabs = visibleTabs,
                     clashPhase = clashStatus.phase,
                     vpnEnabled = settings.vpnEnabled,
-                    vpnVisible = vpnUnlocked,
+                    vpnVisible = vpnSettingsVisible,
                     providers = viewModel.providerInfos.filter { it.id != "gaze" },
                     activeProviderId = activeProviderId,
                     onSelectProvider = { if (it != activeProviderId) { viewModel.setProvider(it); tab = MainTab.HOME } },
@@ -357,7 +358,7 @@ fun XiaoheiTvApp(viewModel: MainViewModel) {
                         )
                         MainTab.SETTINGS -> SettingsScreen(
                             viewModel = viewModel,
-                            vpnVisible = vpnUnlocked,
+                            vpnVisible = vpnSettingsVisible,
                         )
                         else -> {
                             val type = tab.videoType
@@ -422,9 +423,9 @@ fun XiaoheiTvApp(viewModel: MainViewModel) {
             )
         }
 
-        if (message != null) {
+        (clashStatus.transitionLabel ?: message)?.let { label ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                MessageBar(message!!)
+                MessageBar(label)
             }
         }
     }

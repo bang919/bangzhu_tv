@@ -5,7 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.xiaohei.tv.data.AppSettings
 import com.xiaohei.tv.data.SkipTimes
+import com.xiaohei.tv.data.VpnTimeWindow
 import com.xiaohei.tv.data.local.HistoryEntry
+import com.xiaohei.tv.data.provider.InterfaceModuleStore
 import com.xiaohei.tv.data.local.EpisodeProgress
 import com.xiaohei.tv.data.model.CategoryPage
 import com.xiaohei.tv.data.model.CategorySort
@@ -16,7 +18,8 @@ import com.xiaohei.tv.data.model.StreamInfo
 import com.xiaohei.tv.data.model.VideoCard
 import com.xiaohei.tv.data.model.VideoDetail
 import com.xiaohei.tv.data.model.VideoType
-import com.xiaohei.tv.clash.ClashGroup
+import com.xiaohei.tv.clash.ClashNodes
+import com.xiaohei.tv.clash.GLOBAL_PROXY
 import com.xiaohei.tv.clash.ClashStatus
 import com.xiaohei.tv.clash.TrafficSnapshot
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,6 +30,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as XiaoheiApp).container
@@ -34,7 +40,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = container.settings
     val clash = container.clash
     private val modules = container.interfaceModules
-    private var checkedManifest: com.xiaohei.tv.data.provider.InterfaceUpdateClient.SignedManifest? = null
+    private val interfaceUpdateMutex = Mutex()
     private val _interfaceUpdateCount = MutableStateFlow(0)
     val interfaceUpdateCount = _interfaceUpdateCount.asStateFlow()
     private val _interfaceGeneration = MutableStateFlow(0)
@@ -42,29 +48,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { modules.restore() }
-            repository.clearSourceCaches()
-            _interfaceGeneration.value++
-            runCatching {
-                val manifest = modules.client.check()
-                checkedManifest = manifest
-                _interfaceUpdateCount.value = manifest.manifest.updates(modules.installedVersions(), com.xiaohei.tv.data.provider.InterfaceModuleStore.HOST_ABI).size
+            interfaceUpdateMutex.withLock {
+                withContext(Dispatchers.IO) { modules.restore() }
+                repository.clearSourceCaches()
+                _interfaceGeneration.value++
+                runCatching { installInterfaceUpdates(activateNow = false) }
             }
         }
     }
 
     suspend fun updateInterfaces(): Result<Int> = runCatching {
-        val manifest = modules.client.check()
-        checkedManifest = manifest
-        val updates = manifest.manifest.updates(modules.installedVersions(), com.xiaohei.tv.data.provider.InterfaceModuleStore.HOST_ABI)
+        interfaceUpdateMutex.withLock { installInterfaceUpdates(activateNow = true) }
+    }
+
+    private suspend fun installInterfaceUpdates(activateNow: Boolean): Int {
+        val signed = modules.client.check()
+        val updates = signed.manifest.updates(modules.installedVersions(), InterfaceModuleStore.HOST_ABI)
+        var installed = 0
         try {
-            for (module in updates) modules.install(manifest, module)
+            for (module in updates) {
+                modules.install(signed, module, activateNow)
+                installed++
+            }
         } finally {
-            repository.clearSourceCaches()
-            _interfaceUpdateCount.value = manifest.manifest.updates(modules.installedVersions(), com.xiaohei.tv.data.provider.InterfaceModuleStore.HOST_ABI).size
-            _interfaceGeneration.value++
+            _interfaceUpdateCount.value = updates.size - installed
+            if (activateNow && installed > 0) {
+                repository.clearSourceCaches()
+                _interfaceGeneration.value++
+            }
         }
-        updates.size
+        return installed
     }
 
     val history: StateFlow<List<HistoryEntry>> = container.historyDao.observeAll()
@@ -75,7 +88,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val clashStatus: StateFlow<ClashStatus> = clash.status
     val clashTraffic: StateFlow<TrafficSnapshot> = clash.traffic
-    val clashGroups: StateFlow<List<ClashGroup>> = clash.groups
+    val clashNodes: StateFlow<ClashNodes> = clash.nodes
     val profileUpdatedAt: StateFlow<Long> = clash.profileUpdatedAt
 
     val categorySorts: List<CategorySort> get() = repository.categorySorts(activeProviderId)
@@ -100,25 +113,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refererFor(providerId: String?): String = repository.referer(providerId ?: activeProviderId)
 
-    suspend fun loadHome(force: Boolean = false): HomeData =
+    suspend fun loadHome(force: Boolean = false): HomeData = withStableNetwork {
         repository.loadHome(activeProviderId, force = force)
+    }
 
-    suspend fun loadCategory(type: VideoType, href: String? = null): CategoryPage =
+    suspend fun loadCategory(type: VideoType, href: String? = null): CategoryPage = withStableNetwork {
         repository.loadCategory(type, href, activeProviderId)
+    }
 
-    suspend fun loadRanking(type: VideoType, sort: RankingSort, href: String? = null): CategoryPage =
+    suspend fun loadRanking(type: VideoType, sort: RankingSort, href: String? = null): CategoryPage = withStableNetwork {
         repository.loadRanking(type, sort, activeProviderId, href)
+    }
 
-    suspend fun search(keyword: String): List<VideoCard> = repository.search(keyword, activeProviderId)
-    suspend fun searchPage(keyword: String, page: Int) = repository.searchPage(keyword, page, activeProviderId)
+    suspend fun search(keyword: String): List<VideoCard> = withStableNetwork {
+        repository.search(keyword, activeProviderId)
+    }
 
-    suspend fun loadDetail(videoId: String, providerId: String? = null): VideoDetail =
+    suspend fun searchPage(keyword: String, page: Int) = withStableNetwork {
+        repository.searchPage(keyword, page, activeProviderId)
+    }
+
+    suspend fun loadDetail(videoId: String, providerId: String? = null): VideoDetail = withStableNetwork {
         repository.loadDetail(videoId, providerId ?: activeProviderId)
+    }
 
-    suspend fun loadVersions(detail: VideoDetail): List<VideoCard> = repository.loadVersions(detail)
+    suspend fun loadVersions(detail: VideoDetail): List<VideoCard> = withStableNetwork {
+        repository.loadVersions(detail)
+    }
 
-    suspend fun resolveStream(episodeHref: String, providerId: String? = null): StreamInfo =
+    suspend fun resolveStream(episodeHref: String, providerId: String? = null): StreamInfo = withStableNetwork {
         repository.resolveStream(episodeHref, providerId ?: activeProviderId)
+    }
+
+    private suspend fun <T> withStableNetwork(request: suspend () -> T): T {
+        clash.awaitStableRoute()
+        val revision = clash.vpnRouteRevision.value
+        return try {
+            request()
+        } catch (error: java.io.IOException) {
+            if (revision == clash.vpnRouteRevision.value && clash.status.value.transitionLabel == null) throw error
+            clash.awaitStableRoute()
+            request()
+        }
+    }
 
     fun episodeProgress(providerId: String, videoId: String) = container.historyDao.observeEpisodes(providerId, videoId)
 
@@ -171,8 +208,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         settingsStore.setSubscription(name, url)
     }
 
-    suspend fun saveAutoStart(enabled: Boolean) {
-        settingsStore.setAutoStart(enabled)
+    suspend fun saveVpnTimeWindow(window: VpnTimeWindow) {
+        settingsStore.setVpnTimeWindow(window)
     }
 
     fun skipTimesFor(videoId: String): SkipTimes =
@@ -187,29 +224,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!enabled) clash.disconnect()
     }
 
-    suspend fun connectClash(): Result<Unit> {
-        if (!settings.value.vpnEnabled) {
-            return Result.failure(IllegalStateException("VPN 功能已关闭，请先在设置中开启"))
-        }
-        return clash.connect(settings.value)
-    }
+    suspend fun connectClash(): Result<Unit> = clash.connect(settingsStore.data.first())
 
     suspend fun updateClashSubscription(name: String, url: String): Result<Unit> {
-        settingsStore.setSubscription(name, url)
-        val updated = settings.value.copy(subscriptionName = name.trim(), subscriptionUrl = url.trim())
-        return clash.updateSubscription(updated)
+        val updated = settingsStore.data.first().copy(subscriptionName = name.trim(), subscriptionUrl = url.trim())
+        return clash.updateSubscription(updated).onSuccess { settingsStore.setSubscription(name, url) }
     }
 
-    suspend fun refreshClashGroups(): Result<List<ClashGroup>> = clash.refreshGroups()
+    suspend fun refreshClashNodes(): Result<ClashNodes> = clash.refreshNodes(settingsStore.data.first())
 
-    fun selectClashProxy(group: String, proxy: String) {
-        if (clash.selectProxy(group, proxy)) {
-            viewModelScope.launch { settingsStore.saveSelection(group, proxy) }
-            viewModelScope.launch { clash.refreshGroups() }
-        }
-    }
-
-    fun healthCheck(group: String) {
-        clash.healthCheck(group)
-    }
+    suspend fun selectClashNode(name: String): Result<Unit> =
+        clash.selectNode(name) { settingsStore.saveSelection(GLOBAL_PROXY, name) }
 }

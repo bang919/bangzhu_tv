@@ -3,6 +3,7 @@ package com.hongguotv.core
 
 // 内容数据访问入口：封装搜索、详情与播放信息请求；界面层通过此处获取内容数据。
 
+import com.xiaohei.tv.clash.AppProxy
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -168,7 +169,7 @@ class ContentRepository
 @JvmOverloads
 constructor(
     val http: OkHttpClient =
-        OkHttpClient.Builder()
+        AppProxy.configure(OkHttpClient.Builder())
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(45, TimeUnit.SECONDS)

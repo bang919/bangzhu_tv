@@ -1,5 +1,6 @@
 package com.xiaohei.tv
 
+import com.xiaohei.tv.clash.AppProxy
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -19,7 +20,7 @@ class XiaoheiApp : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .okHttpClient(TlsCompat.configure(okhttp3.OkHttpClient.Builder()).build())
+        .okHttpClient(TlsCompat.configure(AppProxy.configure(okhttp3.OkHttpClient.Builder())).build())
         .crossfade(true)
         .build()
 }

@@ -1,5 +1,6 @@
 package com.xiaohei.tv.data.provider
 
+import com.xiaohei.tv.clash.AppProxy
 import java.io.IOException
 import java.io.File
 import java.security.MessageDigest
@@ -13,7 +14,7 @@ import okhttp3.Request
 /** Downloads a bounded manifest and detached signature; failures leave installed sources untouched. */
 internal class InterfaceUpdateClient(
     private val publicKey: PublicKey,
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = AppProxy.configure(OkHttpClient.Builder())
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .callTimeout(30, TimeUnit.SECONDS)

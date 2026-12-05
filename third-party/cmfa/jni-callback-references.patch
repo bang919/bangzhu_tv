@@ -1,0 +1,190 @@
+--- a/core/src/main/cpp/main.c
++++ b/core/src/main/cpp/main.c
+@@ -2,6 +2,8 @@
+ #include <stdint.h>
+ #include <stddef.h>
+ #include <string.h>
++#include <stdlib.h>
++#include <unistd.h>
+ 
+ #include "bridge_helper.h"
+ #include "libclash.h"
+@@ -10,7 +12,40 @@
+ 
+ #include "version.h" // 添加当前编译core版本号变量
+ 
++// JNI global references are opaque handles and can be small integers on ART.
++// Go's ABI accepts a C pointer, so pass a pointer to C memory holding the handle.
++struct callback_ref {
++    jobject object;
++    int release_after_completion;
++};
+ 
++static struct callback_ref *retain_callback(JNIEnv *env, jobject object, int release_after_completion) {
++    struct callback_ref *ref = malloc(sizeof(*ref));
++    if (ref == NULL) {
++        jclass error = (*env)->FindClass(env, "java/lang/OutOfMemoryError");
++        if (error != NULL) (*env)->ThrowNew(env, error, "Unable to retain Clash callback");
++        return NULL;
++    }
++
++    ref->object = (*env)->NewGlobalRef(env, object);
++    if (ref->object == NULL) {
++        free(ref);
++        return NULL;
++    }
++    ref->release_after_completion = release_after_completion;
++    return ref;
++}
++
++static jobject callback_object(void *ref) {
++    return ((struct callback_ref *) ref)->object;
++}
++
++static void release_callback(JNIEnv *env, void *handle) {
++    (*env)->DeleteGlobalRef(env, callback_object(handle));
++    free(handle);
++}
++
++
+ JNIEXPORT void JNICALL
+ Java_com_github_kr328_clash_core_bridge_Bridge_nativeInit(JNIEnv *env, jobject thiz,
+                                                           jstring home,
+@@ -123,7 +158,8 @@
+     scoped_string _gateway = get_string(gateway);
+     scoped_string _portal = get_string(portal);
+     scoped_string _dns = get_string(dns);
+-    jobject _interface = new_global(cb);
++    struct callback_ref *_interface = retain_callback(env, cb, 0);
++    if (_interface == NULL) { close(fd); return; }
+ 
+     startTun(fd, _stack, _gateway, _portal, _dns, _interface);
+ }
+@@ -189,7 +225,8 @@
+                                                                  jstring name) {
+     TRACE_METHOD();
+ 
+-    jobject _completable = new_global(completable);
++    struct callback_ref *_completable = retain_callback(env, completable, 1);
++    if (_completable == NULL) return;
+     scoped_string _name = get_string(name);
+ 
+     healthCheck(_completable, _name);
+@@ -218,7 +255,8 @@
+                                                           jobject completable, jstring path) {
+     TRACE_METHOD();
+ 
+-    jobject _completable = new_global(completable);
++    struct callback_ref *_completable = retain_callback(env, completable, 0);
++    if (_completable == NULL) return;
+     scoped_string _path = get_string(path);
+ 
+     load(_completable, _path);
+@@ -231,7 +269,8 @@
+                                                                     jstring url, jboolean force) {
+     TRACE_METHOD();
+ 
+-    jobject _completable = new_global(callback);
++    struct callback_ref *_completable = retain_callback(env, callback, 0);
++    if (_completable == NULL) return;
+     scoped_string _path = get_string(path);
+     scoped_string _url = get_string(url);
+ 
+@@ -336,7 +375,8 @@
+                                                                     jstring name) {
+     TRACE_METHOD();
+ 
+-    jobject _completable = new_global(completable);
++    struct callback_ref *_completable = retain_callback(env, completable, 0);
++    if (_completable == NULL) return;
+     scoped_string _type = get_string(type);
+     scoped_string _name = get_string(name);
+ 
+@@ -386,7 +426,8 @@
+                                                                      jobject callback) {
+     TRACE_METHOD();
+ 
+-    jobject _callback = new_global(callback);
++    struct callback_ref *_callback = retain_callback(env, callback, 0);
++    if (_callback == NULL) return;
+ 
+     subscribeLogcat(_callback);
+ }
+@@ -411,7 +452,7 @@
+ 
+     ATTACH_JNI();
+ 
+-    (*env)->CallVoidMethod(env, (jobject) tun_interface,
++    (*env)->CallVoidMethod(env, callback_object(tun_interface),
+                            (jmethodID) m_tun_interface_mark_socket,
+                            (jint) fd);
+ }
+@@ -422,7 +463,7 @@
+ 
+     ATTACH_JNI();
+ 
+-    return (*env)->CallIntMethod(env, (jobject) tun_interface,
++    return (*env)->CallIntMethod(env, callback_object(tun_interface),
+                                  (jmethodID) m_tun_interface_query_socket_uid,
+                                  (jint) protocol,
+                                  (jstring) new_string(source),
+@@ -436,7 +477,7 @@
+ 
+     if (exception == NULL) {
+         (*env)->CallBooleanMethod(env,
+-                                  (jobject) completable,
++                                  callback_object(completable),
+                                   (jmethodID) m_completable_complete,
+                                   (jobject) o_unit);
+     } else {
+@@ -448,10 +489,13 @@
+                 );
+ 
+         (*env)->CallBooleanMethod(env,
+-                                  (jobject) completable,
++                                  callback_object(completable),
+                                   (jmethodID) m_completable_complete_exceptionally,
+                                   (jobject) _exception);
+     }
++    // healthCheck completes once and does not call release_object.
++    if (((struct callback_ref *) completable)->release_after_completion)
++        release_callback(env, completable);
+ }
+ 
+ static void call_fetch_callback_report_impl(void *fetch_callback, const char *status_json) {
+@@ -462,7 +506,7 @@
+     jstring _status_json = new_string(status_json);
+ 
+     (*env)->CallVoidMethod(env,
+-                           (jobject) fetch_callback,
++                           callback_object(fetch_callback),
+                            (jmethodID) m_fetch_callback_report,
+                            (jstring) _status_json);
+ }
+@@ -478,7 +522,7 @@
+         _error = new_string(error);
+ 
+     (*env)->CallVoidMethod(env,
+-                           (jobject) fetch_callback,
++                           callback_object(fetch_callback),
+                            (jmethodID) m_fetch_callback_complete,
+                            (jstring) _error);
+ }
+@@ -489,7 +533,7 @@
+     ATTACH_JNI();
+ 
+     (*env)->CallVoidMethod(env,
+-                           (jobject) callback,
++                           callback_object(callback),
+                            (jmethodID) m_logcat_interface_received,
+                            (jstring) new_string(payload));
+ 
+@@ -537,7 +581,7 @@
+ 
+     ATTACH_JNI();
+ 
+-    del_global((jobject) obj);
++    release_callback(env, obj);
+ }
+ 
+ JNIEXPORT jint JNICALL

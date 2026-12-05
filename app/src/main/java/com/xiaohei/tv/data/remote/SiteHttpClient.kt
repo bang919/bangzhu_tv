@@ -1,5 +1,6 @@
 package com.xiaohei.tv.data.remote
 
+import com.xiaohei.tv.clash.AppProxy
 import com.xiaohei.tv.data.net.TlsCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -10,12 +11,16 @@ import java.util.concurrent.TimeUnit
 
 class SiteHttpClient {
     private val client = TlsCompat.configure(
-        OkHttpClient.Builder()
+        AppProxy.configure(OkHttpClient.Builder())
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(25, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
     ).build()
+
+    fun onNetworkChanged() {
+        client.connectionPool.evictAll()
+    }
 
     suspend fun get(url: String, referer: String? = null): String = withContext(Dispatchers.IO) {
         var lastError: Exception? = null

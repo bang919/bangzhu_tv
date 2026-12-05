@@ -17,114 +17,155 @@ import com.xiaohei.tv.MainActivity
 import com.xiaohei.tv.R
 import com.xiaohei.tv.XiaoheiApp
 import java.net.InetSocketAddress
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.concurrent.thread
-import kotlinx.coroutines.runBlocking
+import java.time.LocalTime
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ClashVpnService : VpnService() {
-    private val running = AtomicBoolean(false)
+    private val scope = CoroutineScope(Dispatchers.IO)
+    private var activeGeneration: Long? = null
     private var tunnelFd: ParcelFileDescriptor? = null
+    private val container
+        get() = (application as XiaoheiApp).container
     private val controller: ClashController
-        get() = (application as XiaoheiApp).container.clash
+        get() = container.clash
 
     override fun onCreate() {
         super.onCreate()
+        controller.attachService(this)
         createChannel()
         startForegroundCompat(buildNotification(getString(R.string.vpn_notification_loading)))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_DISCONNECT) {
-            stopVpn()
+            controller.disconnect()
             return START_NOT_STICKY
         }
 
-        startForegroundCompat(buildNotification(getString(R.string.vpn_notification_loading)))
+        if (activeGeneration != null) return START_NOT_STICKY
+        val generation = intent?.getLongExtra(EXTRA_CONNECTION_GENERATION, -1) ?: -1
+        if (!controller.acceptsConnection(generation)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        activeGeneration = generation
 
-        if (!running.compareAndSet(false, true)) return START_STICKY
-
-        thread(name = "clash-tun") {
+        scope.launch {
             try {
-                runBlocking { controller.ensureProfileLoaded() }
-                val builder = Builder()
-                    .addAddress(TUN_GATEWAY, TUN_SUBNET_PREFIX)
-                    .addRoute("0.0.0.0", 0)
-                    .addDnsServer(TUN_PORTAL)
-                    .setBlocking(false)
-                    .setMtu(TUN_MTU)
-                    .setSession("XiaoheiTV")
-                    .setConfigureIntent(
-                        PendingIntent.getActivity(
-                            this,
-                            1,
-                            Intent(this, MainActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                        )
-                    )
-                if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
-
-                val pfd = builder.establish()
-                    ?: throw IllegalStateException("VPN 权限未授予，请在设置中允许")
-                tunnelFd = pfd
-
-                val connectivity = getSystemService(ConnectivityManager::class.java)
-                Clash.startTun(
-                    fd = pfd.detachFd(),
-                    stack = TUN_STACK,
-                    gateway = "$TUN_GATEWAY/$TUN_SUBNET_PREFIX",
-                    portal = TUN_PORTAL,
-                    dns = TUN_PORTAL,
-                    markSocket = { fd -> protect(fd) },
-                    querySocketUid = { protocol, source: InetSocketAddress, target: InetSocketAddress ->
-                        if (Build.VERSION.SDK_INT < 29) -1
-                        else runCatching {
-                            connectivity?.getConnectionOwnerUid(protocol, source, target) ?: -1
-                        }.getOrDefault(-1)
-                    },
-                )
-
-                controller.onVpnRunning()
-                notify(buildNotification(getString(R.string.vpn_notification_running)))
-                Log.i(TAG, "VPN started")
+                val current = container.settings.data.first()
+                withContext(Dispatchers.Main.immediate) {
+                    if (controller.acceptsConnection(generation) && current.vpnEnabled &&
+                        current.vpnTimeWindow.contains(LocalTime.now())
+                    ) {
+                        startTunnel()
+                        controller.awaitSystemRoute(vpn = true)
+                        if (controller.acceptsConnection(generation)) {
+                            controller.onVpnRunning()
+                            notify(buildNotification(getString(R.string.vpn_notification_running)))
+                            Log.i(TAG, "VPN started")
+                        }
+                    } else {
+                        stopSelf()
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 Log.e(TAG, "VPN start failed", error)
-                controller.onVpnStopped(error.message ?: "VPN 启动失败")
-                running.set(false)
-                closeTunnel()
-                stopSelf()
+                withContext(Dispatchers.Main.immediate) {
+                    if (controller.acceptsConnection(generation)) {
+                        controller.onVpnStopped(error.message ?: "VPN 启动失败")
+                    }
+                    stopSelf()
+                }
             }
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    private fun startTunnel() {
+        val builder = Builder()
+            .addAddress(TUN_GATEWAY, TUN_SUBNET_PREFIX)
+            .addRoute("0.0.0.0", 0)
+            .addAllowedApplication(packageName)
+            .addDnsServer(TUN_PORTAL)
+            .setBlocking(false)
+            .setMtu(TUN_MTU)
+            .setSession("XiaoheiTV")
+            .setConfigureIntent(
+                PendingIntent.getActivity(
+                    this,
+                    1,
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            )
+        if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
+
+        val pfd = builder.establish()
+            ?: throw IllegalStateException("VPN 权限未授予，请在设置中允许")
+        tunnelFd = pfd
+
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        Clash.startTun(
+            fd = pfd.detachFd(),
+            stack = TUN_STACK,
+            gateway = "$TUN_GATEWAY/$TUN_SUBNET_PREFIX",
+            portal = TUN_PORTAL,
+            dns = TUN_PORTAL,
+            markSocket = { fd -> protect(fd) },
+            querySocketUid = { protocol, source: InetSocketAddress, target: InetSocketAddress ->
+                if (Build.VERSION.SDK_INT < 29) -1
+                else runCatching {
+                    connectivity?.getConnectionOwnerUid(protocol, source, target) ?: -1
+                }.getOrDefault(-1)
+            },
+        )
+
+        controller.onVpnRouteChanged()
     }
 
     override fun onRevoke() {
-        controller.onVpnStopped("VPN 权限已被系统收回")
-        stopVpn()
-        super.onRevoke()
+        scope.launch(Dispatchers.Main.immediate) {
+            controller.onVpnStopped("VPN 权限已被系统收回")
+            stopVpn()
+        }
     }
 
     override fun onDestroy() {
-        running.set(false)
+        controller.detachService(this)
+        scope.cancel()
         closeTunnel()
-        controller.onVpnStopped(null)
+        if (activeGeneration?.let(controller::acceptsConnection) == true &&
+            controller.status.value.phase != ClashPhase.Error
+        ) {
+            controller.onVpnStopped()
+        }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         Log.i(TAG, "VPN service destroyed")
         super.onDestroy()
     }
 
-    private fun stopVpn() {
-        running.set(false)
+    internal fun stopVpn() {
+        scope.cancel()
         closeTunnel()
-        controller.onVpnStopped(null)
         stopSelf()
     }
 
     private fun closeTunnel() {
+        if (tunnelFd == null) return
         runCatching { Clash.stopTun() }
         runCatching { tunnelFd?.close() }
         tunnelFd = null
+        controller.onVpnRouteChanged()
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -185,6 +226,7 @@ class ClashVpnService : VpnService() {
 
     companion object {
         const val ACTION_CONNECT = "com.xiaohei.tv.clash.CONNECT"
+        const val EXTRA_CONNECTION_GENERATION = "connection_generation"
         const val ACTION_DISCONNECT = "com.xiaohei.tv.clash.DISCONNECT"
         private const val CHANNEL_ID = "clash_vpn"
         private const val NOTIFICATION_ID = 1001

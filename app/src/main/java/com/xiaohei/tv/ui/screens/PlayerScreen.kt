@@ -1,5 +1,6 @@
 package com.xiaohei.tv.ui.screens
 
+import com.xiaohei.tv.clash.AppProxy
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
@@ -92,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -142,6 +144,10 @@ import kotlin.math.roundToInt
 
 private enum class PlayerPanel { None, Episodes, Sources, Versions, Tracks }
 
+private data class PlaybackResume(val position: Long, val playWhenReady: Boolean)
+
+private const val VPN_SWITCH_BUFFER_TIMEOUT_MS = 8_000L
+
 @OptIn(UnstableApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(
@@ -171,13 +177,20 @@ fun PlayerScreen(
     var panel by remember { mutableStateOf(PlayerPanel.None) }
     var controlsVisible by remember { mutableStateOf(true) }
     var lastBackAt by remember { mutableLongStateOf(0L) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var playbackFailure by remember { mutableStateOf<PlaybackException?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    val error = playbackFailure?.let { "播放失败：${it.errorCodeName}" } ?: actionError
     var isPlaying by remember { mutableStateOf(false) }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var position by remember { mutableLongStateOf(initialPosition) }
     var duration by remember { mutableLongStateOf(0) }
     var seekPreview by remember { mutableStateOf<Long?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    var pendingResume by remember(detail.id, detail.providerId, sourceIndex, episodeIndex) {
+        mutableStateOf<PlaybackResume?>(null)
+    }
+    var streamRouteRevision by remember { mutableLongStateOf(viewModel.clash.vpnRouteRevision.value) }
+    val vpnRouteRevision by viewModel.clash.vpnRouteRevision.collectAsStateWithLifecycle()
     var interactionTick by remember { mutableIntStateOf(0) }
     var hasStarted by remember { mutableStateOf(false) }
     var seekHintText by remember { mutableStateOf<String?>(null) }
@@ -201,10 +214,10 @@ fun PlayerScreen(
     }
 
     val gainProcessor = remember { GainAudioProcessor() }
+    val playerHttpClient = remember { TlsCompat.configure(AppProxy.configure(OkHttpClient.Builder())).build() }
     val exo = remember {
-        val client = TlsCompat.configure(OkHttpClient.Builder()).build()
         val playerReferer = viewModel.refererFor(initialDetail.providerId)
-        val httpFactory = OkHttpDataSource.Factory(client)
+        val httpFactory = OkHttpDataSource.Factory(playerHttpClient)
             .setUserAgent(
                 "Mozilla/5.0 (Linux; Android 12; Android TV) AppleWebKit/537.36 " +
                     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -293,8 +306,7 @@ fun PlayerScreen(
             }
             override fun onTracksChanged(playerTracks: Tracks) { tracks = playerTracks }
             override fun onPlayerError(playerError: PlaybackException) {
-                error = "播放失败：${playerError.errorCodeName}"
-                controlsVisible = true
+                playbackFailure = playerError
             }
         }
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -317,26 +329,45 @@ fun PlayerScreen(
         versions = runCatching { viewModel.loadVersions(detail) }.getOrDefault(emptyList())
     }
 
+    fun retryPlayback() {
+        val currentPosition = if (exo.mediaItemCount > 0) exo.currentPosition else position
+        pendingResume = pendingResume ?: PlaybackResume(currentPosition.coerceAtLeast(0), exo.playWhenReady)
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { playerHttpClient.connectionPool.evictAll() }
+        reloadKey++
+    }
+
+    LaunchedEffect(vpnRouteRevision) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            playerHttpClient.connectionPool.evictAll()
+        }
+    }
+
     LaunchedEffect(detail.id, detail.providerId, sourceIndex, episodeIndex, reloadKey) {
-        error = null
+        streamRouteRevision = viewModel.clash.vpnRouteRevision.value
+        playbackFailure = null
+        actionError = null
+        val resume = pendingResume
         val episode = detail.sources.getOrNull(sourceIndex)?.episodes?.getOrNull(episodeIndex)
         if (episode == null) {
             streamState = LoadState.Failure("没有可播放的剧集")
             return@LaunchedEffect
         }
         streamState = LoadState.Loading
-        tracks = null
-        selectedVideoKey = null
-        selectedAudioKey = null
-        selectedTextKey = null
-        trackSelector.setParameters(
-            trackSelector.buildUponParameters()
-                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .build()
-        )
+        if (resume == null) {
+            position = if (!hasStarted) initialPosition else 0L
+            tracks = null
+            selectedVideoKey = null
+            selectedAudioKey = null
+            selectedTextKey = null
+            trackSelector.setParameters(
+                trackSelector.buildUponParameters()
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+            )
+        }
         exo.stop()
         exo.clearMediaItems()
         hongguoVideo?.close()
@@ -349,7 +380,7 @@ fun PlayerScreen(
             if (info.hongguo) {
                 val video = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     com.hongguotv.core.RemoteVideo(
-                        okhttp3.OkHttpClient(),
+                        AppProxy.configure(OkHttpClient.Builder()).build(),
                         com.hongguotv.core.StreamInfo(info.url, info.hongguoKey, info.note),
                     ).prepare()
                 }
@@ -361,15 +392,34 @@ fun PlayerScreen(
             } else {
                 exo.setMediaItem(item)
             }
-            exo.prepare()
-            val resumeAt = if (!hasStarted) initialPosition else 0L
+            val startAt = resume?.position
+                ?: maxOf(if (!hasStarted) initialPosition else 0L, skipTimes.introMs).coerceAtLeast(0)
             hasStarted = true
-            val startAt = maxOf(resumeAt, skipTimes.introMs).coerceAtLeast(0)
+            position = startAt
             if (startAt > 0) exo.seekTo(startAt)
-            exo.playWhenReady = true
+            exo.playWhenReady = resume?.playWhenReady ?: true
+            pendingResume = null
+            exo.prepare()
         } catch (loadError: Exception) {
             if (loadError is kotlinx.coroutines.CancellationException) throw loadError
             streamState = LoadState.Failure(loadError.friendlyMessage())
+        }
+    }
+
+    LaunchedEffect(
+        detail.id, detail.providerId, sourceIndex, episodeIndex, reloadKey,
+        vpnRouteRevision, streamRouteRevision, streamState, playbackState, playbackFailure,
+    ) {
+        if (viewModel.clash.vpnRouteRevision.value == streamRouteRevision) return@LaunchedEffect
+        val networkError = playbackFailure?.let {
+            it.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
+        } == true
+        if (networkError || streamState is LoadState.Failure) {
+            retryPlayback()
+        } else if (streamState is LoadState.Loading || playbackState == Player.STATE_BUFFERING) {
+            // Keep playing from the existing buffer when the stream survives the route change.
+            delay(VPN_SWITCH_BUFFER_TIMEOUT_MS)
+            retryPlayback()
         }
     }
 
@@ -438,6 +488,7 @@ fun PlayerScreen(
     }
 
     fun closePanel() {
+        if (isTv) rootFocus.requestFocus()
         panel = PlayerPanel.None
         interactionTick++
     }
@@ -489,15 +540,46 @@ fun PlayerScreen(
         trackSelector.setParameters(params.build())
     }
 
-    BackHandler(enabled = panel != PlayerPanel.None) { closePanel() }
-    BackHandler(enabled = panel == PlayerPanel.None) {
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (lastBackAt != 0L && now - lastBackAt <= 5_000) {
-            lastBackAt = 0L
-            onClose()
+    fun handleBack() {
+        when {
+            panel != PlayerPanel.None -> {
+                lastBackAt = 0L
+                closePanel()
+            }
+            controlsVisible -> {
+                lastBackAt = 0L
+                rootFocus.requestFocus()
+                controlsVisible = false
+                seekPreview = null
+            }
+            else -> {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (lastBackAt != 0L && now - lastBackAt <= 5_000) {
+                    lastBackAt = 0L
+                    onClose()
+                } else {
+                    lastBackAt = now
+                    android.widget.Toast.makeText(
+                        context,
+                        "5秒内再次按返回键退出播放",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
+
+    BackHandler { handleBack() }
+    val currentBackHandler by rememberUpdatedState(::handleBack)
+    DisposableEffect(activity, isTv) {
+        if (activity != null && isTv) {
+            val backHandler = { currentBackHandler() }
+            activity.playerBackHandler = backHandler
+            onDispose {
+                if (activity.playerBackHandler === backHandler) activity.playerBackHandler = null
+            }
         } else {
-            lastBackAt = now
-            android.widget.Toast.makeText(context, "5秒内再次按返回键退出播放", android.widget.Toast.LENGTH_SHORT).show()
+            onDispose {}
         }
     }
 
@@ -506,7 +588,6 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(rootFocus)
-            .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 interactionTick++
@@ -549,7 +630,8 @@ fun PlayerScreen(
                 } else {
                     false
                 }
-            },
+            }
+            .focusable(),
     ) {
         AndroidView(
             factory = { ctx ->
@@ -655,19 +737,16 @@ fun PlayerScreen(
 
         if (error != null) {
             PlayerErrorOverlay(
-                message = error!!,
+                message = error,
                 retryFocus = retryFocus,
-                onRetry = {
-                    error = null
-                    reloadKey++
-                },
+                onRetry = { retryPlayback() },
                 onClose = onClose,
             )
-        } else if (streamState is LoadState.Failure && error == null) {
+        } else if (streamState is LoadState.Failure) {
             PlayerErrorOverlay(
                 message = (streamState as LoadState.Failure).message,
                 retryFocus = retryFocus,
-                onRetry = { reloadKey++ },
+                onRetry = { retryPlayback() },
                 onClose = onClose,
             )
         }
@@ -1013,7 +1092,7 @@ fun PlayerScreen(
                                     (newDetail.sources.firstOrNull()?.episodes?.lastIndex ?: 0).coerceAtLeast(0)
                                 )
                             }
-                            .onFailure { error = it.friendlyMessage() }
+                            .onFailure { actionError = it.friendlyMessage() }
                     }
                 },
             )
@@ -1088,13 +1167,16 @@ private fun MobileSeekBar(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdaptivePlayerControls(isTv: Boolean, content: @Composable () -> Unit) {
-    if (isTv) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { content() }
-    } else if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT) {
+    if (!isTv && LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) { content() }
     } else {
         Layout(
-            content = { Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { content() } },
+            content = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) { content() }
+            },
             modifier = Modifier.fillMaxWidth(),
         ) { measurables, constraints ->
             val row = measurables.single().measure(Constraints(maxWidth = Constraints.Infinity, maxHeight = constraints.maxHeight))

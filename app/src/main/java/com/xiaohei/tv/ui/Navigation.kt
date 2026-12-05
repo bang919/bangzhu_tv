@@ -190,7 +190,7 @@ fun TopNav(
                 badgeColor = if (vpnVisible && vpnEnabled) {
                     when (clashPhase) {
                         ClashPhase.Running -> Success
-                        ClashPhase.Connecting, ClashPhase.Preparing -> Gold
+                        ClashPhase.Connecting, ClashPhase.Preparing, ClashPhase.Disconnecting -> Gold
                         ClashPhase.Error -> VpnError
                         ClashPhase.Stopped -> TextDim
                     }

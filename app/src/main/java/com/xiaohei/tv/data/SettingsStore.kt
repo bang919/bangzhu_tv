@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.xiaohei.tv.BuildConfig
@@ -14,6 +15,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import java.time.LocalTime
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
@@ -26,9 +28,10 @@ data class SkipTimes(
 
 data class AppSettings(
     val vpnEnabled: Boolean = false,
+    val vpnConfigured: Boolean = false,
     val subscriptionName: String = DEFAULT_SUBSCRIPTION_NAME,
     val subscriptionUrl: String = DEFAULT_SUBSCRIPTION_URL,
-    val autoStart: Boolean = false,
+    val vpnTimeWindow: VpnTimeWindow = VpnTimeWindow(),
     val autoConnect: Boolean = false,
     val providerId: String = "",
     val groupSelections: Map<String, String> = emptyMap(),
@@ -47,7 +50,8 @@ class SettingsStore(private val context: Context) {
         val VPN_ENABLED = booleanPreferencesKey("vpn_enabled")
         val NAME = stringPreferencesKey("subscription_name")
         val URL = stringPreferencesKey("subscription_url")
-        val AUTO_START = booleanPreferencesKey("auto_start")
+        val VPN_START_MINUTE = intPreferencesKey("vpn_start_minute")
+        val VPN_END_MINUTE = intPreferencesKey("vpn_end_minute")
         val AUTO_CONNECT = booleanPreferencesKey("auto_connect")
         val PROVIDER_ID = stringPreferencesKey("provider_id")
         val SELECTIONS = stringPreferencesKey("group_selections")
@@ -55,11 +59,16 @@ class SettingsStore(private val context: Context) {
     }
 
     val data: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
+        val defaultWindow = VpnTimeWindow()
         AppSettings(
             vpnEnabled = prefs[Keys.VPN_ENABLED] ?: false,
+            vpnConfigured = Keys.VPN_ENABLED in prefs,
             subscriptionName = prefs[Keys.NAME] ?: DEFAULT_SUBSCRIPTION_NAME,
             subscriptionUrl = prefs[Keys.URL] ?: DEFAULT_SUBSCRIPTION_URL,
-            autoStart = prefs[Keys.AUTO_START] ?: false,
+            vpnTimeWindow = VpnTimeWindow(
+                start = prefs[Keys.VPN_START_MINUTE].toVpnTime() ?: defaultWindow.start,
+                end = prefs[Keys.VPN_END_MINUTE].toVpnTime() ?: defaultWindow.end,
+            ),
             autoConnect = prefs[Keys.AUTO_CONNECT] ?: false,
             providerId = prefs[Keys.PROVIDER_ID] ?: "",
             groupSelections = prefs[Keys.SELECTIONS]?.let { raw ->
@@ -82,9 +91,16 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun setAutoStart(enabled: Boolean) {
-        context.settingsDataStore.edit { it[Keys.AUTO_START] = enabled }
+    suspend fun setVpnTimeWindow(window: VpnTimeWindow) {
+        require(window.start != window.end)
+        context.settingsDataStore.edit {
+            it[Keys.VPN_START_MINUTE] = window.start.toSecondOfDay() / 60
+            it[Keys.VPN_END_MINUTE] = window.end.toSecondOfDay() / 60
+        }
     }
+
+    private fun Int?.toVpnTime(): LocalTime? =
+        this?.takeIf { it in 0 until 24 * 60 }?.let { LocalTime.of(it / 60, it % 60) }
 
     suspend fun setAutoConnect(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.AUTO_CONNECT] = enabled }
