@@ -1,0 +1,132 @@
+name: 红果接口自动更新
+
+on:
+  schedule:
+    - cron: '23 19 * * *'
+  workflow_dispatch:
+    inputs:
+      publish_current:
+        description: 构建并发布当前红果源码
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/hongguo-interface.yml
+
+concurrency:
+  group: hongguo-interface
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 检查上游接口
+        id: sync
+        run: |
+          git clone --quiet --filter=blob:none https://github.com/tsukiyo-zero/hongguoTV.git "$RUNNER_TEMP/hongguoTV"
+          python3 tools/interface-updates/sync_hongguo.py "$RUNNER_TEMP/hongguoTV" "$GITHUB_OUTPUT"
+      - name: 确定是否构建
+        id: plan
+        env:
+          SOURCE_CHANGED: ${{ steps.sync.outputs.changed }}
+          PUBLISH_CURRENT: ${{ inputs.publish_current || false }}
+        run: |
+          if [[ "$SOURCE_CHANGED" == true || "$PUBLISH_CURRENT" == true ]]; then
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-java@v4
+        if: steps.plan.outputs.publish == 'true' || github.event_name != 'schedule'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.plan.outputs.publish == 'true' || github.event_name != 'schedule'
+        with:
+          cache-read-only: true
+      - name: 构建和运行单元测试
+        if: steps.plan.outputs.publish == 'true' || github.event_name != 'schedule'
+        run: bash gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - name: 启用模拟器硬件加速
+        if: steps.plan.outputs.publish == 'true' || github.event_name != 'schedule'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android TV 模拟器播放验证
+        if: steps.plan.outputs.publish == 'true' || github.event_name != 'schedule'
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 31
+          target: google-tv
+          arch: x86
+          profile: tv_1080p
+          emulator-options: -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
+          script: bash tools/interface-updates/smoke_hongguo.sh
+      - name: 整理已验证的候选包
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/hongguo-candidate"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/hongguo-candidate/"
+          git diff --binary -- app/src/main/java/com/hongguotv/core tools/interface-updates/hongguo-upstream.txt > "$RUNNER_TEMP/hongguo-candidate/upstream.patch"
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.publish == 'true'
+        with:
+          name: hongguo-candidate
+          path: ${{ runner.temp }}/hongguo-candidate/
+          retention-days: 3
+
+  publish:
+    needs: validate
+    if: needs.validate.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: hongguo-candidate
+          path: ${{ runner.temp }}/hongguo-candidate
+      - name: 签名并发布红果模块
+        env:
+          KEYSTORE_BASE64: ${{ secrets.INTERFACE_UPDATE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.INTERFACE_UPDATE_KEYSTORE_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo "::error::缺少已有客户端信任的接口模块签名密钥。已验证的候选包可在本次运行中下载。"
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/interface-update.p12"
+          printf '%s' "$KEYSTORE_PASSWORD" > "$RUNNER_TEMP/interface-update.pass"
+          version=$(python3 -c 'import json; print(max(m["version"] for m in json.load(open("interface-updates/manifest.json"))["modules"]) + 1)')
+          python3 tools/interface-updates/prepare.py \
+            --apk "$RUNNER_TEMP/hongguo-candidate/app-release-unsigned.apk" \
+            --version "$version" --host-version 3 --tag "interface-v$version" --only hongguo \
+            --keystore "$RUNNER_TEMP/interface-update.p12" --password-file "$RUNNER_TEMP/interface-update.pass"
+          openssl x509 -inform DER -in app/src/main/assets/interface-updates/signing.cer -pubkey -noout > "$RUNNER_TEMP/interface-public.pem"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/interface-public.pem" -signature build/interface-updates/manifest.sig build/interface-updates/manifest.json
+          patch="$RUNNER_TEMP/hongguo-candidate/upstream.patch"
+          if [[ -s "$patch" ]]; then git apply --index "$patch"; fi
+          cp "build/interface-updates/sources-v$version.zip" interface-updates/modules/
+          cp build/interface-updates/manifest.{json,sig} interface-updates/
+          git add interface-updates/
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "chore: publish Hongguo interface v$version"
+          git push origin HEAD:main

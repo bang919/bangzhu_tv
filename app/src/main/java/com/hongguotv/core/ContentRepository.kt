@@ -718,8 +718,10 @@ constructor(
             router("$site/detail?series_id=$id")
                 .optJSONObject("detail_page")
                 ?.optJSONObject("seriesDetail") ?: throw IOException("剧集详情暂不可用")
-        val raw = o.optJSONArray("vid_list") ?: throw IOException("分集暂不可用")
-        val episodes = (0 until raw.length()).map { raw.getString(it) }
+        val episodes = appDirectoryEpisodes(id).ifEmpty {
+            val raw = o.optJSONArray("vid_list") ?: throw IOException("分集暂不可用")
+            (0 until raw.length()).map { raw.getString(it) }
+        }
         if (
             episodes.isEmpty() ||
                 episodes.any { !it.matches(Regex("[0-9]{1,30}")) } ||
@@ -727,6 +729,35 @@ constructor(
         )
             throw IOException("分集数据异常")
         return Detail(card(o).copy(id = id), episodes)
+    }
+
+    private fun appDirectoryEpisodes(seriesId: String): List<String> {
+        val client = http.newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
+        return try {
+            val profile = playbackSession.profile(client)
+            val request = playbackRequest(
+                "https://${PlayRetryPlan.hosts.first()}/reading/bookapi/directory/all_items/v/",
+                profile,
+                mapOf(
+                    "book_id" to seriesId,
+                    "version_code" to "74532",
+                    "version_name" to "7.4.5.32",
+                    "manifest_version_code" to "74532",
+                    "update_version_code" to "74532",
+                ),
+            ).header("Accept", "application/json")
+            val response = JSONObject(fetchOnce(request, client, refreshTicket = false))
+            val episodes = response.optJSONObject("data")?.optJSONArray("item_data_list")
+            episodes?.objects().orEmpty()
+                .map { it.optString("item_id") }
+                .takeIf { ids -> ids.all { it.matches(Regex("[0-9]{1,30}")) } && ids.distinct().size == ids.size }
+                .orEmpty()
+        } catch (error: IOException) {
+            RequestScope.ensureActive()
+            emptyList()
+        } catch (_: org.json.JSONException) {
+            emptyList()
+        }
     }
 
     /**
