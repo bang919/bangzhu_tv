@@ -1,10 +1,5 @@
 package com.xiaohei.tv.ui.screens
 
-import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.net.VpnService
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,13 +38,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.kr328.clash.core.util.trafficDownload
 import com.github.kr328.clash.core.util.trafficUpload
 import com.xiaohei.tv.MainActivity
 import com.xiaohei.tv.MainViewModel
-import com.xiaohei.tv.clash.ClashController
 import com.xiaohei.tv.clash.ClashNodes
 import com.xiaohei.tv.clash.ClashPhase
 import com.xiaohei.tv.data.vpnTimeLabel
@@ -92,31 +85,9 @@ fun SettingsScreen(viewModel: MainViewModel, vpnVisible: Boolean) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var editStartTime by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    val usesAppProxy = remember(context) { ClashController.usesAppProxy(context) }
-    var needsVpnPermission by remember(context) { mutableStateOf(!usesAppProxy && VpnService.prepare(context) != null) }
-    LifecycleResumeEffect(context) {
-        needsVpnPermission = !usesAppProxy && VpnService.prepare(context) != null
-        onPauseOrDispose {}
-    }
     val saveSubscriptionFocus = remember { FocusRequester() }
     val vpnToggleFocus = remember { FocusRequester() }
     AutoFocus(vpnToggleFocus)
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            needsVpnPermission = false
-            scope.launch {
-                busy = true
-                val connectResult = viewModel.connectClash()
-                busy = false
-                message = connectResult.exceptionOrNull()?.friendlyMessage()
-            }
-        } else {
-            message = "需要授予 VPN 权限才能使用 Clash"
-        }
-    }
 
     editStartTime?.let { editingStart ->
         val window = settings.vpnTimeWindow
@@ -157,20 +128,11 @@ fun SettingsScreen(viewModel: MainViewModel, vpnVisible: Boolean) {
     fun connect() {
         if (!settings.vpnEnabled) return
         if (busy || transitionLabel != null) return
-        val permissionIntent = if (usesAppProxy) null else VpnService.prepare(context)
-        if (permissionIntent != null) {
-            try {
-                permissionLauncher.launch(permissionIntent)
-            } catch (_: ActivityNotFoundException) {
-                message = "此设备的系统缺少 VPN 授权界面，无法连接 VPN。"
-            }
-        } else {
-            scope.launch {
-                busy = true
-                val result = viewModel.connectClash()
-                busy = false
-                message = result.exceptionOrNull()?.friendlyMessage()
-            }
+        scope.launch {
+            busy = true
+            val result = viewModel.connectClash()
+            busy = false
+            message = result.exceptionOrNull()?.friendlyMessage()
         }
     }
 
@@ -244,11 +206,6 @@ fun SettingsScreen(viewModel: MainViewModel, vpnVisible: Boolean) {
         }
 
         if (settings.vpnEnabled) {
-            if (usesAppProxy) {
-                item(key = "proxy-mode") {
-                    Text("此设备使用应用内代理覆盖浏览和播放。", color = TextDim, fontSize = 13.sp)
-                }
-            }
             item(key = "status") {
             Column(
                 modifier = Modifier
@@ -276,7 +233,7 @@ fun SettingsScreen(viewModel: MainViewModel, vpnVisible: Boolean) {
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = when (status.phase) {
-                            ClashPhase.Running -> if (usesAppProxy) "应用内代理已连接" else "VPN 已连接"
+                            ClashPhase.Running -> "应用内代理已连接"
                             ClashPhase.Connecting -> "正在打开 VPN…"
                             ClashPhase.Disconnecting -> "正在关闭 VPN…"
                             ClashPhase.Preparing -> "正在准备配置"
@@ -349,9 +306,6 @@ fun SettingsScreen(viewModel: MainViewModel, vpnVisible: Boolean) {
                     color = TextDim,
                     fontSize = 12.sp,
                 )
-                if (needsVpnPermission) {
-                    TvButton("授权 VPN", onClick = ::connect)
-                }
             }
         }
 
@@ -430,7 +384,7 @@ fun SettingsScreen(viewModel: MainViewModel, vpnVisible: Boolean) {
             ) {
                 Text("使用说明", color = Gold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Text("• 连接后，帮主 TV 的浏览与播放流量统一走所选节点。", color = TextDim, fontSize = 12.sp)
-                Text("• 首次使用请允许系统的 VPN 连接请求；若被拒绝，可再次点击连接。", color = TextDim, fontSize = 12.sp)
+                Text("• 代理仅用于帮主 TV 的浏览与播放。", color = TextDim, fontSize = 12.sp)
                 Text("• 默认订阅为 iKuuu_V2，可在上方替换为自己的订阅地址。", color = TextDim, fontSize = 12.sp)
             }
         }

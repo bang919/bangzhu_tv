@@ -41,6 +41,7 @@ internal fun globalVpnProfile(subscription: String, endpoint: AppProxyEndpoint? 
             put("respect-rules", false)
         }
     }
+    config["tun"] = mapOf("enable" to false)
     config["allow-lan"] = false
     listOf("port", "socks-port", "mixed-port", "redir-port", "tproxy-port").forEach { config[it] = 0 }
     listOf("listeners", "tunnels", "external-controller", "external-controller-tls",

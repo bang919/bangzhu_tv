@@ -1,6 +1,5 @@
 package com.xiaohei.tv.clash
 
-import android.content.Context
 import com.xiaohei.tv.data.SettingsStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -14,7 +13,6 @@ import java.time.Duration
 import java.time.ZonedDateTime
 
 internal suspend fun observeVpnSchedule(
-    context: Context,
     settingsStore: SettingsStore,
     clash: ClashController,
 ) {
@@ -34,7 +32,7 @@ internal suspend fun observeVpnSchedule(
                         if (!inside) {
                             connection?.cancel()
                             clash.disconnect()
-                        } else if (ClashController.vpnPermissionIntent(context) == null || ClashController.usesAppProxy(context)) {
+                        } else {
                             connection = launch { clash.connect(settingsStore.data.first()) }
                         }
                     }

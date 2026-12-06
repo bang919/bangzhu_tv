@@ -21,8 +21,8 @@ android {
         applicationId = "com.xiaohei.tv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.0.3"
+        versionCode = 6
+        versionName = "1.0.4"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
@@ -31,7 +31,7 @@ android {
         buildConfigField(
             "String",
             "DEFAULT_SUBSCRIPTION_URL",
-            "\"${localProps.getProperty("XIAOHEI_SUB_URL", "")}\""
+            "\"${providers.gradleProperty("defaultSubscriptionUrl").getOrElse(localProps.getProperty("XIAOHEI_SUB_URL", ""))}\""
         )
     }
 

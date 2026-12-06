@@ -14,6 +14,7 @@ class GlobalVpnProfileTest {
             mode: direct
             allow-lan: true
             mixed-port: 7890
+            tun: {enable: true}
             proxies:
               - {name: 香港, type: socks5, server: proxy.example, port: 1080, dialer-proxy: Relay}
             proxy-groups:
@@ -32,6 +33,7 @@ class GlobalVpnProfileTest {
         assertEquals("global", profile["mode"])
         assertEquals(false, profile["allow-lan"])
         assertEquals(0, profile["mixed-port"])
+        assertEquals(mapOf("enable" to false), profile["tun"])
         assertEquals(emptyList<String>(), profile["rules"])
         assertFalse(profile.containsKey("rule-providers"))
         val proxy = (profile["proxies"] as List<*>).single() as Map<*, *>

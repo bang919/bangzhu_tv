@@ -1,11 +1,6 @@
 package com.xiaohei.tv.clash
 
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.net.VpnService
 import android.util.Log
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.model.ProxySort
@@ -27,7 +22,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -95,16 +89,14 @@ class ClashController(context: Context, private val onNetworkChanged: () -> Unit
     private val operationMutex = Mutex()
     private var appInForeground = false
     private var connectionGeneration = 0L
-    private var vpnService: ClashVpnService? = null
 
     @Volatile
-    var isCoreLoaded = false
-        private set
+    private var isCoreLoaded = false
 
     val hasProfile: Boolean
         get() = subscriptionFile.length() > 0 || configFile.length() > 0
 
-    fun updateStatus(phase: ClashPhase, message: String) {
+    private fun updateStatus(phase: ClashPhase, message: String) {
         _status.value = ClashStatus(phase, message)
         if (phase == ClashPhase.Running) startTrafficPolling()
         if (phase == ClashPhase.Stopped || phase == ClashPhase.Disconnecting || phase == ClashPhase.Error) stopTrafficPolling()
@@ -115,16 +107,8 @@ class ClashController(context: Context, private val onNetworkChanged: () -> Unit
         if (!inForeground) disconnect()
     }
 
-    internal fun acceptsConnection(generation: Long): Boolean =
+    private fun acceptsConnection(generation: Long): Boolean =
         appInForeground && generation == connectionGeneration
-
-    internal fun attachService(service: ClashVpnService) {
-        vpnService = service
-    }
-
-    internal fun detachService(service: ClashVpnService) {
-        if (vpnService === service) vpnService = null
-    }
 
     suspend fun connect(settings: AppSettings): Result<Unit> = withContext(Dispatchers.Main.immediate) {
         val generation = connectionGeneration
@@ -162,27 +146,20 @@ class ClashController(context: Context, private val onNetworkChanged: () -> Unit
     fun disconnect() {
         if (_status.value.phase == ClashPhase.Disconnecting) return
         connectionGeneration++
-        if (vpnService == null && AppProxy.endpoint == null && _status.value.phase != ClashPhase.Connecting) {
+        if (AppProxy.endpoint == null && _status.value.phase != ClashPhase.Connecting) {
             updateStatus(ClashPhase.Stopped, "未连接")
             return
         }
         val generation = connectionGeneration
         updateStatus(ClashPhase.Disconnecting, "正在关闭 VPN…")
-        disconnectJob = scope.launch(Dispatchers.Main.immediate) {
-            stopConnection()
-            if (generation == connectionGeneration) updateStatus(ClashPhase.Stopped, "未连接")
+        if (AppProxy.endpoint != null) {
+            AppProxy.endpoint = null
+            onVpnRouteChanged()
         }
-    }
-
-    internal suspend fun awaitSystemRoute(vpn: Boolean) {
-        val connectivity = appContext.getSystemService(ConnectivityManager::class.java)
-        // The tunnel descriptor changes before Android finishes updating routes and DNS.
-        delay(350)
-        withTimeoutOrNull(2_000) {
-            while (true) {
-                val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-                if (capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == vpn) break
-                delay(100)
+        disconnectJob = scope.launch(Dispatchers.Main.immediate) {
+            operationMutex.withLock {
+                resetCore()
+                if (generation == connectionGeneration) updateStatus(ClashPhase.Stopped, "未连接")
             }
         }
     }
@@ -192,20 +169,12 @@ class ClashController(context: Context, private val onNetworkChanged: () -> Unit
     }
 
     private suspend fun openConnection(settings: AppSettings, generation: Long) {
-        if (!usesAppProxy(appContext)) {
-            loadProfile(settings.groupSelections)
-            if (acceptsConnection(generation)) {
-                updateStatus(ClashPhase.Connecting, "正在启动 VPN…")
-                startVpnService(generation)
-            }
-            return
-        }
-
         val endpoint = withContext(Dispatchers.IO) {
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use {
                 AppProxyEndpoint(it.localPort, UUID.randomUUID().toString())
             }
         }
+        if (!acceptsConnection(generation)) return
         updateStatus(ClashPhase.Connecting, "正在启动应用内代理…")
         // The native load cannot be canceled. Finish it before tearing down a stale listener.
         withContext(NonCancellable) {
@@ -219,6 +188,7 @@ class ClashController(context: Context, private val onNetworkChanged: () -> Unit
                     updateStatus(ClashPhase.Running, "应用内代理已连接")
                 } else {
                     resetAppProxy()
+                    if (acceptsConnection(generation)) updateStatus(ClashPhase.Stopped, "未连接")
                 }
             } catch (error: Exception) {
                 resetAppProxy()
@@ -228,24 +198,16 @@ class ClashController(context: Context, private val onNetworkChanged: () -> Unit
     }
 
     private suspend fun resetAppProxy() {
-        AppProxy.endpoint = null
-        onVpnRouteChanged()
-        withContext(Dispatchers.IO) { Clash.reset() }
-        isCoreLoaded = false
-    }
-
-    private suspend fun stopConnection() {
-        if (AppProxy.endpoint != null) resetAppProxy()
-        else {
-            stopVpnService()
-            awaitSystemRoute(vpn = false)
+        if (AppProxy.endpoint != null) {
+            AppProxy.endpoint = null
+            onVpnRouteChanged()
         }
+        resetCore()
     }
 
-    private fun stopVpnService() {
-        val service = vpnService
-        if (service != null) service.stopVpn()
-        else appContext.stopService(Intent(appContext, ClashVpnService::class.java))
+    private suspend fun resetCore() {
+        isCoreLoaded = false
+        withContext(NonCancellable + Dispatchers.IO) { Clash.reset() }
     }
 
     suspend fun updateSubscription(settings: AppSettings): Result<Unit> = operationMutex.withLock {
@@ -255,7 +217,7 @@ class ClashController(context: Context, private val onNetworkChanged: () -> Unit
             updateStatus(ClashPhase.Preparing, "正在更新订阅…")
             downloadSubscription(settings.subscriptionUrl)
             if (wasRunning && acceptsConnection(generation)) {
-                stopConnection()
+                resetAppProxy()
             }
             isCoreLoaded = false
             if (wasRunning && acceptsConnection(generation) && settings.vpnTimeWindow.contains(LocalTime.now())) {
@@ -265,8 +227,12 @@ class ClashController(context: Context, private val onNetworkChanged: () -> Unit
                 if (generation == connectionGeneration) updateStatus(ClashPhase.Stopped, "订阅已更新")
             }
         }.onFailure { error ->
+            if (error is CancellationException) throw error
             Log.e(TAG, "update subscription failed", error)
-            updateStatus(ClashPhase.Error, error.message ?: "订阅更新失败")
+            if (_status.value.phase != ClashPhase.Disconnecting) {
+                if (AppProxy.endpoint != null) updateStatus(ClashPhase.Running, "应用内代理已连接")
+                else updateStatus(ClashPhase.Error, error.message ?: "订阅更新失败")
+            }
         }
     }
 
@@ -288,20 +254,9 @@ class ClashController(context: Context, private val onNetworkChanged: () -> Unit
         }.onFailure { if (it is CancellationException) throw it }
     }
 
-    internal fun onVpnRouteChanged() {
+    private fun onVpnRouteChanged() {
         scope.launch { onNetworkChanged() }
         _vpnRouteRevision.value++
-    }
-
-    internal fun onVpnRunning() {
-        updateStatus(ClashPhase.Running, "已连接")
-    }
-
-    internal fun onVpnStopped(error: String? = null) {
-        if (error != null) updateStatus(ClashPhase.Error, error)
-        else if (_status.value.phase != ClashPhase.Preparing && _status.value.phase != ClashPhase.Disconnecting) {
-            updateStatus(ClashPhase.Stopped, "未连接")
-        }
     }
 
     private suspend fun loadProfile(selections: Map<String, String>, endpoint: AppProxyEndpoint? = null) {
@@ -348,7 +303,6 @@ class ClashController(context: Context, private val onNetworkChanged: () -> Unit
                 globalVpnProfile(text)
                 replaceFile(subscriptionFile, text)
             }
-            isCoreLoaded = false
             _profileUpdatedAt.value = subscriptionFile.lastModified()
         }
     }
@@ -364,13 +318,6 @@ class ClashController(context: Context, private val onNetworkChanged: () -> Unit
 
     private fun setGlobalNode(name: String) {
         check(Clash.patchSelector(GLOBAL_PROXY, name) && queryNodes().selected == name) { "无法选择该节点" }
-    }
-
-    private fun startVpnService(generation: Long) {
-        val intent = Intent(appContext, ClashVpnService::class.java)
-            .setAction(ClashVpnService.ACTION_CONNECT)
-            .putExtra(ClashVpnService.EXTRA_CONNECTION_GENERATION, generation)
-        androidx.core.content.ContextCompat.startForegroundService(appContext, intent)
     }
 
     private fun startTrafficPolling() {
@@ -397,18 +344,5 @@ class ClashController(context: Context, private val onNetworkChanged: () -> Unit
     companion object {
         private val nonProxyTypes = setOf("direct", "reject", "rejectdrop", "reject-drop", "compatible", "pass", "passrule", "pass-rule")
         private const val TAG = "ClashController"
-
-        fun vpnPermissionIntent(context: Context): Intent? = VpnService.prepare(context)
-
-        fun usesAppProxy(context: Context): Boolean {
-            val permission = vpnPermissionIntent(context) ?: return false
-            val component = permission.component ?: return permission.resolveActivity(context.packageManager) == null
-            return try {
-                val activity = context.packageManager.getActivityInfo(component, 0)
-                !activity.enabled || !activity.applicationInfo.enabled
-            } catch (_: PackageManager.NameNotFoundException) {
-                true
-            }
-        }
     }
 }

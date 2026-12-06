@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
         val container = (application as XiaoheiApp).container
         container.clash.setAppInForeground(true)
         vpnScheduleJob = lifecycleScope.launch {
-            observeVpnSchedule(this@MainActivity, container.settings, container.clash)
+            observeVpnSchedule(container.settings, container.clash)
         }
     }
 
