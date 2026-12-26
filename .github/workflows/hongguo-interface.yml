@@ -79,6 +79,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/hongguo-candidate"
           cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/hongguo-candidate/"
+          git add -N -- app/src/main/java/com/hongguotv/core
           git diff --binary -- app/src/main/java/com/hongguotv/core tools/interface-updates/hongguo-upstream.txt > "$RUNNER_TEMP/hongguo-candidate/upstream.patch"
       - uses: actions/upload-artifact@v4
         if: steps.plan.outputs.publish == 'true'

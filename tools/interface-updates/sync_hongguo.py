@@ -26,23 +26,32 @@ def sync(upstream, output):
         old, new = Path(tmp) / "base.kt", Path(tmp) / "upstream.kt"
         for status, path in zip(fields[::2], fields[1::2]):
             local = LOCAL_CORE / path.removeprefix(UPSTREAM_CORE)
+            if status == "A" and local.parent == LOCAL_CORE and local.suffix == ".kt" and not local.exists():
+                pending[local] = git(upstream, "show", f"{head}:{path}").replace(b"\r\n", b"\n")
+                continue
+            if status == "M" and not local.exists() and local.name in {
+                "Probe.kt", "RelayGeometry.kt", "RelaySourcePicker.kt", "Mp4SampleTable.kt"
+            }:
+                continue
             if status != "M" or not local.is_file():
                 blockers.append(path)
                 continue
-            old.write_bytes(git(upstream, "show", f"{baseline}:{path}"))
-            new.write_bytes(git(upstream, "show", f"{head}:{path}"))
+            current = Path(tmp) / "local.kt"
+            current.write_bytes(local.read_bytes().replace(b"\r\n", b"\n"))
+            old.write_bytes(git(upstream, "show", f"{baseline}:{path}").replace(b"\r\n", b"\n"))
+            new.write_bytes(git(upstream, "show", f"{head}:{path}").replace(b"\r\n", b"\n"))
             merge = subprocess.run(
-                ["git", "merge-file", "-p", str(local), str(old), str(new)], capture_output=True
+                ["git", "merge-file", "-p", str(current), str(old), str(new)], capture_output=True
             )
             if merge.returncode:
                 blockers.append(path)
-            elif merge.stdout != local.read_bytes():
+            elif merge.stdout != current.read_bytes():
                 pending[local] = merge.stdout
     if blockers:
         raise SystemExit("红果上游改动需要适配：\n" + "\n".join(blockers))
     for local, content in pending.items():
         local.write_bytes(content)
-    BASELINE.write_text(head + "\n")
+    BASELINE.write_bytes((head + "\n").encode("ascii"))
     with output.open("a") as handle:
         handle.write(f"changed={'true' if pending else 'false'}\n")
         handle.write(f"upstream={head}\n")
