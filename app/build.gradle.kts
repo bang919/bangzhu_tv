@@ -21,8 +21,8 @@ android {
         applicationId = "com.xiaohei.tv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.0.4"
+        versionCode = 8
+        versionName = "1.0.6"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")

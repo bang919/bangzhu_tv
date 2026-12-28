@@ -283,7 +283,7 @@ private fun DetailHeader(
     ) {
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
-                .data(detail.poster)
+                .data(detail.poster).addHeader("X-App-Source", detail.providerId)
                 .crossfade(true)
                 .build(),
             contentDescription = detail.title,
@@ -333,7 +333,7 @@ private fun DetailHeader(
                         .background(Color(0xFF1B2029)),
                 ) {
                     AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current).data(detail.poster).build(),
+                        model = ImageRequest.Builder(LocalContext.current).data(detail.poster).addHeader("X-App-Source", detail.providerId).build(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

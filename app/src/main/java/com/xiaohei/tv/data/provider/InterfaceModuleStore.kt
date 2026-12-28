@@ -14,7 +14,7 @@ internal class InterfaceModuleStore(
     context: Context,
     private val registry: ProviderRegistry,
     transport: okhttp3.OkHttpClient? = null,
-    private val bundledVersions: Map<String, Int> = mapOf("hongguo" to 3, "xiaoheimi" to 4),
+    private val bundledVersions: Map<String, Int> = mapOf("hongguo" to 7, "xiaoheimi" to 4),
 ) {
     private val app = context.applicationContext
     private val root = File(app.filesDir, "interface-modules").apply { mkdirs() }

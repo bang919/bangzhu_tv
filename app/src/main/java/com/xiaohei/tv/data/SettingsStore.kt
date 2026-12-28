@@ -27,6 +27,7 @@ data class SkipTimes(
 )
 
 data class AppSettings(
+    val vpnProviderIds: Set<String> = emptySet(),
     val vpnEnabled: Boolean = false,
     val vpnConfigured: Boolean = false,
     val subscriptionName: String = DEFAULT_SUBSCRIPTION_NAME,
@@ -47,6 +48,7 @@ class SettingsStore(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
 
     private object Keys {
+        val VPN_SOURCES = androidx.datastore.preferences.core.stringSetPreferencesKey("vpn_sources")
         val VPN_ENABLED = booleanPreferencesKey("vpn_enabled")
         val NAME = stringPreferencesKey("subscription_name")
         val URL = stringPreferencesKey("subscription_url")
@@ -61,6 +63,7 @@ class SettingsStore(private val context: Context) {
     val data: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val defaultWindow = VpnTimeWindow()
         AppSettings(
+            vpnProviderIds = prefs[Keys.VPN_SOURCES].orEmpty(),
             vpnEnabled = prefs[Keys.VPN_ENABLED] ?: false,
             vpnConfigured = Keys.VPN_ENABLED in prefs,
             subscriptionName = prefs[Keys.NAME] ?: DEFAULT_SUBSCRIPTION_NAME,
@@ -78,6 +81,13 @@ class SettingsStore(private val context: Context) {
                 runCatching { json.decodeFromString(skipTimesSerializer, raw) }.getOrDefault(emptyMap())
             } ?: emptyMap(),
         )
+    }
+
+    suspend fun toggleVpnSource(id: String) {
+        context.settingsDataStore.edit { prefs ->
+            val current = prefs[Keys.VPN_SOURCES].orEmpty()
+            prefs[Keys.VPN_SOURCES] = if (id in current) current - id else current + id
+        }
     }
 
     suspend fun setVpnEnabled(enabled: Boolean) {

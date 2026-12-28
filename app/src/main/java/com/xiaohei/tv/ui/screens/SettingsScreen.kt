@@ -205,6 +205,30 @@ fun SettingsScreen(viewModel: MainViewModel, vpnVisible: Boolean) {
             }
         }
 
+        item(key = "vpn-sources") {
+            Column(
+                Modifier.fillMaxWidth().background(SurfaceDark).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SectionTitle(title = "按源使用 VPN", trailing = "默认直连")
+                Text("只有开启总开关且 VPN 已连接时，已允许的源才使用应用内 VPN。", color = TextDim, fontSize = 12.sp)
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    viewModel.providerInfos.forEach { source ->
+                        val allowed = source.id in settings.vpnProviderIds
+                        TvButton(
+                            text = source.name + if (allowed) " · 允许 VPN" else " · 直连",
+                            primary = allowed,
+                            onClick = { scope.launch { viewModel.toggleVpnSource(source.id) } },
+                        )
+                    }
+                }
+            }
+        }
+
         if (settings.vpnEnabled) {
             item(key = "status") {
             Column(

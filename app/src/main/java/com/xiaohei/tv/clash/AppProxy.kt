@@ -27,24 +27,50 @@ internal data class AppProxyEndpoint(val port: Int, val password: String) {
     }
 }
 
-internal object AppProxy : ProxySelector() {
+internal object AppProxy {
+    private val pools = java.util.WeakHashMap<okhttp3.ConnectionPool, String>()
+    private val system = ProxySelector.getDefault()
+
     @Volatile
     var endpoint: AppProxyEndpoint? = null
+        set(value) {
+            field = value
+            evict(enabledSources)
+        }
 
-    private val system = getDefault()
+    @Volatile
+    var enabledSources: Set<String> = emptySet()
+        set(value) {
+            val changed = (field - value) + (value - field)
+            field = value
+            if (changed.isNotEmpty()) evict(changed)
+        }
 
-    override fun select(uri: URI): List<Proxy> = endpoint?.let {
-        listOf(Proxy(Proxy.Type.HTTP, it.address))
-    } ?: system?.select(uri).orEmpty().ifEmpty { listOf(Proxy.NO_PROXY) }
-
-    override fun connectFailed(uri: URI, address: SocketAddress, error: IOException) {
-        if (address != endpoint?.address) system?.connectFailed(uri, address, error)
+    private fun evict(ids: Set<String>) {
+        val stale = synchronized(pools) { pools.filterValues { it in ids }.keys }
+        stale.forEach { it.evictAll() }
     }
 
-    fun configure(builder: OkHttpClient.Builder): OkHttpClient.Builder = builder
-        .proxySelector(this)
+    fun configure(builder: OkHttpClient.Builder) = configure(builder, "")
+
+    fun configure(builder: OkHttpClient.Builder, id: String): OkHttpClient.Builder {
+        val pool = okhttp3.ConnectionPool()
+        synchronized(pools) { pools[pool] = id }
+        return builder.connectionPool(pool).proxySelector(object : ProxySelector() {
+            override fun select(uri: URI): List<Proxy> {
+                val active = endpoint
+                if (active != null && id in enabledSources) {
+                    return listOf(Proxy(Proxy.Type.HTTP, active.address))
+                }
+                return system?.select(uri).orEmpty().ifEmpty { listOf(Proxy.NO_PROXY) }
+            }
+
+            override fun connectFailed(uri: URI, address: SocketAddress, error: IOException) {
+                if (address != endpoint?.address) system?.connectFailed(uri, address, error)
+            }
+        })
         .proxyAuthenticator { route, response ->
-            val current = endpoint?.takeIf { it.address == route?.proxy?.address() }
+            val current = endpoint?.takeIf { id in enabledSources && it.address == route?.proxy?.address() }
             if (current == null || response.request.header("Proxy-Authorization") != null) {
                 null
             } else {
@@ -53,4 +79,5 @@ internal object AppProxy : ProxySelector() {
                     .build()
             }
         }
+    }
 }

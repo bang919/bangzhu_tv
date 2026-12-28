@@ -208,7 +208,7 @@ private fun HeroPanel(
     ) {
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
-                .data(hero.poster)
+                .data(hero.poster).addHeader("X-App-Source", hero.providerId)
                 .crossfade(true)
                 .build(),
             contentDescription = hero.title,

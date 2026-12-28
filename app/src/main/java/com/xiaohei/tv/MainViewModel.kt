@@ -1,5 +1,8 @@
 package com.xiaohei.tv
 
+import com.xiaohei.tv.clash.AppProxy
+import kotlinx.coroutines.flow.onEach
+
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -84,6 +87,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val settings: StateFlow<AppSettings> = settingsStore.data
+        .onEach { AppProxy.enabledSources = if (it.vpnEnabled) it.vpnProviderIds else emptySet() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
     val clashStatus: StateFlow<ClashStatus> = clash.status
@@ -125,27 +129,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.loadRanking(type, sort, activeProviderId, href)
     }
 
-    suspend fun search(keyword: String): List<VideoCard> = withStableNetwork {
-        repository.search(keyword, activeProviderId)
-    }
+    fun searchAll(keyword: String, page: Int, sourceIds: Set<String>) =
+        repository.searchAll(keyword, page, sourceIds) { id ->
+            if (id in AppProxy.enabledSources) clash.awaitStableRoute()
+        }
 
-    suspend fun searchPage(keyword: String, page: Int) = withStableNetwork {
-        repository.searchPage(keyword, page, activeProviderId)
-    }
-
-    suspend fun loadDetail(videoId: String, providerId: String? = null): VideoDetail = withStableNetwork {
+    suspend fun loadDetail(videoId: String, providerId: String? = null): VideoDetail = withStableNetwork(providerId ?: activeProviderId) {
         repository.loadDetail(videoId, providerId ?: activeProviderId)
     }
 
-    suspend fun loadVersions(detail: VideoDetail): List<VideoCard> = withStableNetwork {
+    suspend fun loadVersions(detail: VideoDetail): List<VideoCard> = withStableNetwork(detail.providerId) {
         repository.loadVersions(detail)
     }
 
-    suspend fun resolveStream(episodeHref: String, providerId: String? = null): StreamInfo = withStableNetwork {
+    suspend fun resolveStream(episodeHref: String, providerId: String? = null): StreamInfo = withStableNetwork(providerId ?: activeProviderId) {
         repository.resolveStream(episodeHref, providerId ?: activeProviderId)
     }
 
-    private suspend fun <T> withStableNetwork(request: suspend () -> T): T {
+    private suspend fun <T> withStableNetwork(id: String = activeProviderId, request: suspend () -> T): T {
+        if (id !in AppProxy.enabledSources) return request()
         clash.awaitStableRoute()
         val revision = clash.vpnRouteRevision.value
         return try {
@@ -218,6 +220,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveSkipTimes(videoId: String, times: SkipTimes) {
         viewModelScope.launch { settingsStore.saveSkipTimes(videoId, times) }
     }
+
+    suspend fun toggleVpnSource(id: String) = settingsStore.toggleVpnSource(id)
 
     suspend fun saveVpnEnabled(enabled: Boolean) {
         settingsStore.setVpnEnabled(enabled)

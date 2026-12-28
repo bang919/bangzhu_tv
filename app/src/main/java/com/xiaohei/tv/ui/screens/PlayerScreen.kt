@@ -214,7 +214,7 @@ fun PlayerScreen(
     }
 
     val gainProcessor = remember { GainAudioProcessor() }
-    val playerHttpClient = remember { TlsCompat.configure(AppProxy.configure(OkHttpClient.Builder())).build() }
+    val playerHttpClient = remember { TlsCompat.configure(AppProxy.configure(OkHttpClient.Builder(), detail.providerId)).build() }
     val exo = remember {
         val playerReferer = viewModel.refererFor(initialDetail.providerId)
         val httpFactory = OkHttpDataSource.Factory(playerHttpClient)
@@ -380,7 +380,7 @@ fun PlayerScreen(
             if (info.hongguo) {
                 val video = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     com.hongguotv.core.RemoteVideo(
-                        AppProxy.configure(OkHttpClient.Builder()).build(),
+                        AppProxy.configure(OkHttpClient.Builder(), detail.providerId).build(),
                         com.hongguotv.core.StreamInfo(info.url, info.hongguoKey, info.note),
                     ).prepare()
                 }
@@ -410,7 +410,7 @@ fun PlayerScreen(
         detail.id, detail.providerId, sourceIndex, episodeIndex, reloadKey,
         vpnRouteRevision, streamRouteRevision, streamState, playbackState, playbackFailure,
     ) {
-        if (viewModel.clash.vpnRouteRevision.value == streamRouteRevision) return@LaunchedEffect
+        if (detail.providerId !in AppProxy.enabledSources || viewModel.clash.vpnRouteRevision.value == streamRouteRevision) return@LaunchedEffect
         val networkError = playbackFailure?.let {
             it.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
         } == true

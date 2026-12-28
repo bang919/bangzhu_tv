@@ -62,6 +62,7 @@ import com.xiaohei.tv.ui.components.TvFilterOption
 import com.xiaohei.tv.ui.components.TvFilterSpec
 import com.xiaohei.tv.ui.components.TvIconButton
 import com.xiaohei.tv.ui.components.TvTextField
+import kotlinx.coroutines.CancellationException
 import com.xiaohei.tv.ui.friendlyMessage
 import com.xiaohei.tv.ui.theme.BgDark
 import com.xiaohei.tv.ui.theme.SurfaceDark
@@ -71,7 +72,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val HOT_KEYWORDS = listOf(
-    "猫和老鼠", "繁花", "狂飙", "庆余年", "与凤行", "甄嬛传",
+    "明日乐园", "猫和老鼠", "繁花", "狂飙", "庆余年", "与凤行", "甄嬛传",
     "斗罗大陆", "海贼王", "三体", "流浪地球", "长津湖", "好东西",
 )
 private val TYPE_OPTIONS = listOf("全部", "电影片", "连续剧", "动漫片", "综艺片", "纪录片")
@@ -93,17 +94,21 @@ class SearchUiState {
     var loadedKeyword by mutableStateOf("")
     var page by mutableIntStateOf(1)
     var hasMore by mutableStateOf(false)
+    val pageSources = mutableMapOf<Int, Set<String>>()
+    var searchStatus by mutableStateOf("")
     val recentSearches = mutableStateListOf<String>()
 
     fun submit(keyword: String) {
         val trimmed = keyword.trim()
         if (trimmed.isBlank()) return
         query = keyword
-        if (trimmed == activeKeyword && state is LoadState.Success) {
-            focusTick++
+        if (trimmed == activeKeyword) {
+            reloadKey++
             return
         }
         activeKeyword = trimmed
+        pageSources.clear()
+        searchStatus = ""
         page = 1
         hasMore = false
         loadedKeyword = ""
@@ -124,6 +129,8 @@ class SearchUiState {
         areaFilter = "全部"
         state = null
         loadedKeyword = ""
+        pageSources.clear()
+        searchStatus = ""
         page = 1
         hasMore = false
         reloadKey = 0
@@ -137,6 +144,7 @@ fun SearchScreen(
     onOpenDetail: (VideoCard) -> Unit,
     onClose: () -> Unit,
 ) {
+    val sourceNames = viewModel.providerInfos.associate { it.id to it.name }
     val inputFocus = remember { FocusRequester() }
     val firstKeywordFocus = remember { FocusRequester() }
     val firstResultFocus = remember { FocusRequester() }
@@ -156,16 +164,51 @@ fun SearchScreen(
             ui.loadedKeyword = ""
             return@LaunchedEffect
         }
+        val number = ui.page
+        val ids = ui.pageSources[number] ?: sourceNames.keys
+        val pending = ids.toMutableSet()
+        val next = mutableSetOf<String>()
+        val failures = mutableListOf<String>()
+        var homeOnly = false
+        val cards = mutableListOf<VideoCard>()
         ui.state = LoadState.Loading
-        ui.state = try {
-            val page = viewModel.searchPage(keyword, ui.page)
-            ui.hasMore = page.hasMore
-            LoadState.Success(page.items)
-        } catch (error: Exception) {
-            LoadState.Failure(error.friendlyMessage())
+        ui.hasMore = false
+        ui.searchStatus = "正在搜索 ${ids.size} 个源"
+        val startTick = InputTicker.tick
+        try {
+            viewModel.searchAll(keyword, number, ids).collect { result ->
+                pending.remove(result.provider.id)
+                val page = result.page
+                if (page == null) failures += result.provider.name else {
+                    if (page.hasMore) next += result.provider.id
+                    homeOnly = homeOnly || result.homeOnly
+                    cards += page.items
+                }
+                ui.searchStatus = buildList {
+                    if (pending.isNotEmpty()) add("搜索中 ${ids.size - pending.size}/${ids.size}")
+                    if (homeOnly) add("YouKnow 仅查首页")
+                    if (failures.isNotEmpty()) add("${failures.joinToString("、")} 暂不可用")
+                }.joinToString(" · ")
+                if (cards.isNotEmpty() || pending.isEmpty()) {
+                    ui.state = if (failures.size == ids.size) {
+                        LoadState.Failure("搜索失败，请重试")
+                    } else {
+                        LoadState.Success(cards.sortedByDescending { it.title.equals(keyword, ignoreCase = true) })
+                    }
+                }
+                if (pending.isEmpty()) {
+                    ui.pageSources[number + 1] = next.toSet()
+                    ui.hasMore = next.isNotEmpty()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ui.searchStatus = ""
+            ui.state = LoadState.Failure(e.friendlyMessage())
         }
         ui.loadedKeyword = keyword
-        ui.focusTick++
+        if (InputTicker.tick == startTick) ui.focusTick++
     }
 
     LaunchedEffect(Unit) {
@@ -228,7 +271,7 @@ fun SearchScreen(
                 value = ui.query,
                 onValueChange = { ui.query = it },
                 onSearch = { ui.submit(ui.query) },
-                placeholder = "输入影片名称，如：猫和老鼠",
+                placeholder = "搜索全部视频源，如：猫和老鼠",
                 modifier = Modifier
                     .weight(1f)
                     .focusProperties { down = firstKeywordFocus },
@@ -272,7 +315,10 @@ fun SearchScreen(
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    if (viewModel.supportsSearchFilters) {
+                    if (ui.searchStatus.isNotBlank()) {
+                        Text(ui.searchStatus, color = TextDim, fontSize = 13.sp)
+                        Spacer(Modifier.height(6.dp))
+                    }
                         TvFilterBar(
                             specs = listOf(
                                 TvFilterSpec(
@@ -308,13 +354,6 @@ fun SearchScreen(
                             ),
                             onFocus = scrollToTop,
                         )
-                    } else {
-                        Text(
-                            text = "该视频源不支持此功能",
-                            color = TextDim,
-                            fontSize = 13.sp,
-                        )
-                    }
                     Spacer(Modifier.height(12.dp))
                     if (ui.activeKeyword.isNotBlank() && ui.state is LoadState.Success) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -419,7 +458,7 @@ fun SearchScreen(
                             PosterCard(
                                 card = card,
                                 onClick = { onOpenDetail(card) },
-                                subtitle = listOf(card.typeName, card.year, card.area)
+                                subtitle = listOf(sourceNames[card.providerId].orEmpty(), card.typeName, card.year, card.area)
                                     .filter { it.isNotBlank() }
                                     .joinToString(" · "),
                                 focusRequester = if (card == filtered.first()) firstResultFocus else null,

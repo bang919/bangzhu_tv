@@ -255,8 +255,8 @@ fun PosterCard(
         label = "posterScale",
     )
     val context = LocalContext.current
-    val posterModel = remember(card.poster, context) {
-        ImageRequest.Builder(context).data(card.poster).crossfade(false).build()
+    val posterModel = remember(card.poster, card.providerId, context) {
+        ImageRequest.Builder(context).data(card.poster).addHeader("X-App-Source", card.providerId).crossfade(false).build()
     }
     Column(
         modifier = modifier
@@ -437,8 +437,8 @@ fun ContinueCard(entry: HistoryEntry, onClick: () -> Unit, modifier: Modifier = 
         label = "continueScale",
     )
     val context = LocalContext.current
-    val posterModel = remember(entry.poster, context) {
-        ImageRequest.Builder(context).data(entry.poster).crossfade(false).build()
+    val posterModel = remember(entry.poster, entry.providerId, context) {
+        ImageRequest.Builder(context).data(entry.poster).addHeader("X-App-Source", entry.providerId).crossfade(false).build()
     }
     Box(
         modifier = modifier

@@ -22,7 +22,9 @@ class HongguoProvider : MediaProvider {
     override val supportsSearchFilters = false
     override val categorySorts = listOf(CategorySort.LATEST)
     override val streamCacheTtlMs = 0L
-    private val api = ContentRepository()
+    private val api = ContentRepository(
+        http = com.xiaohei.tv.clash.AppProxy.configure(ContentRepository().http.newBuilder(), id).build()
+    )
     private val cursors = mutableMapOf<Pair<String, Int>, DiscoveryCursor>()
     private val discoveryGroups = mutableMapOf<String, List<DiscoveryGroup>>()
     private val feeds = mutableMapOf<String, RecommendationFeed>()

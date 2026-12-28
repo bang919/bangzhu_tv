@@ -11,6 +11,12 @@ import com.xiaohei.tv.data.model.VideoCard
 import com.xiaohei.tv.data.model.VideoDetail
 import com.xiaohei.tv.data.model.VideoType
 import com.xiaohei.tv.data.provider.MediaProvider
+import com.xiaohei.tv.data.provider.YouKnowProvider
+import com.xiaohei.tv.data.model.SearchPage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import com.xiaohei.tv.data.provider.ProviderRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -40,7 +46,7 @@ class MediaRepository(private val providers: ProviderRegistry) {
 
     val defaultProviderId: String get() = providers.default.id
     val providerInfos: List<ProviderInfo>
-        get() = providers.all.map { ProviderInfo(it.id, it.name, it.baseUrl) }
+        get() = providers.all.filterNot { it.id == "gaze" }.map { ProviderInfo(it.id, it.name, it.baseUrl) }
 
     fun supportsType(type: VideoType, providerId: String? = null): Boolean =
         type in providers.find(providerId).supportedTypes
@@ -181,12 +187,41 @@ class MediaRepository(private val providers: ProviderRegistry) {
         results
     }
 
-    suspend fun searchPage(keyword: String, page: Int, providerId: String? = null): com.xiaohei.tv.data.model.SearchPage =
-        withContext(Dispatchers.IO) {
-            val provider = providers.find(providerId)
-            val result = provider.searchPage(keyword.trim(), page)
-            result.copy(items = result.items.map { it.stamp(provider) })
+    data class SearchResult(
+        val provider: ProviderInfo,
+        val page: SearchPage?,
+        val homeOnly: Boolean = false,
+    )
+
+    fun searchAll(keyword: String, page: Int, sourceIds: Set<String>, beforeSearch: suspend (String) -> Unit = {}) = channelFlow {
+        val query = keyword.trim()
+        if (query.isEmpty()) return@channelFlow
+        providerInfos.filter { it.id in sourceIds }.forEach { info ->
+            val provider = providers.find(info.id)
+            launch(Dispatchers.IO) {
+                var homeOnly = false
+                val result = try {
+                    withTimeoutOrNull(15_000) {
+                        beforeSearch(info.id)
+                        try {
+                            provider.searchPage(query, page)
+                        } catch (e: IOException) {
+                            if (provider !is YouKnowProvider || page != 1) throw e
+                            val matches = provider.searchHome(query)
+                            homeOnly = true
+                            SearchPage(matches, false)
+                        }
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                }
+                val stamped = result?.copy(items = result.items.distinctBy { it.id }.map { it.stamp(provider) })
+                send(SearchResult(info, stamped, homeOnly))
+            }
         }
+    }
 
     suspend fun loadDetail(
         videoId: String,

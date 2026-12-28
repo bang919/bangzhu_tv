@@ -179,7 +179,7 @@ private fun HistoryCard(
                 .background(Color(0xFF232A35)),
         ) {
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(entry.poster).crossfade(true).build(),
+                model = ImageRequest.Builder(LocalContext.current).data(entry.poster).addHeader("X-App-Source", entry.providerId).crossfade(true).build(),
                 contentDescription = entry.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

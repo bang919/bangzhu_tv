@@ -9,9 +9,9 @@ import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class SiteHttpClient {
+class SiteHttpClient(providerId: String = "xiaoheimi") {
     private val client = TlsCompat.configure(
-        AppProxy.configure(OkHttpClient.Builder())
+        AppProxy.configure(OkHttpClient.Builder(), providerId)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(25, TimeUnit.SECONDS)
