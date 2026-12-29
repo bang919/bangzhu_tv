@@ -115,6 +115,7 @@ fun XiaoheiTvApp(viewModel: MainViewModel) {
 
     val activity = LocalContext.current as? MainActivity
     val isTv = activity?.isTvDevice == true
+    val currentTabFocus = remember { FocusRequester() }
     val gestureEnabled = rememberUpdatedState(
         tab == MainTab.HOME && overlays.isEmpty() && !vpnSettingsVisible
     )
@@ -309,6 +310,7 @@ fun XiaoheiTvApp(viewModel: MainViewModel) {
                         }
                     },
                 ) else TopNav(
+                    currentTabFocus = currentTabFocus,
                     current = tab,
                     tabs = visibleTabs,
                     clashPhase = clashStatus.phase,
@@ -364,6 +366,7 @@ fun XiaoheiTvApp(viewModel: MainViewModel) {
                             val type = tab.videoType
                             if (type != null) {
                                 CategoryScreen(
+                                    topFocus = currentTabFocus.takeIf { isTv },
                                     viewModel = viewModel,
                                     type = type,
                                     detailOpen = detailOverlay != null,

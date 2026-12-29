@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,6 +60,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun CategoryScreen(
+    topFocus: FocusRequester?,
     viewModel: MainViewModel,
     type: VideoType,
     detailOpen: Boolean,
@@ -123,6 +125,9 @@ fun CategoryScreen(
             if (page.items.isNotEmpty() && InputTicker.tick == loadTick) AutoFocus(firstFocus)
             CatalogGrid(
                 page = page,
+                topFocus = topFocus.takeIf {
+                    viewModel.categorySorts.size <= 1 && page.filters.none { !it.label.contains("排序") }
+                },
                 showRank = type == VideoType.SHORT_RANK,
                 gridState = gridState,
                 firstFocus = firstFocus,
@@ -303,9 +308,11 @@ private fun CatalogGrid(
     onOpenDetail: (VideoCard, Int) -> Unit,
     header: @Composable () -> Unit,
     pager: (@Composable () -> Unit)?,
+    topFocus: FocusRequester? = null,
     focusRestoreIndex: Int = -1,
     focusRestore: FocusRequester? = null,
 ) {
+    val gridScope = rememberCoroutineScope()
     LazyVerticalGrid(
         columns = GridCells.Adaptive(116.dp),
         state = gridState,
@@ -333,6 +340,17 @@ private fun CatalogGrid(
             itemsIndexed(page.items, key = { index, card -> "${page.currentHref}#$index#${card.id}" }) { index, card ->
                 PosterCard(
                     card = card,
+                    modifier = if (topFocus == null) Modifier else Modifier.onPreviewKeyEvent { event ->
+                        // The full-width header occupies row zero, even when it has no controls.
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp &&
+                            gridState.layoutInfo.visibleItemsInfo.any { it.index == index + 1 && it.row == 1 }
+                        ) {
+                            topFocus.requestFocus()
+                            // The header is not focusable, so leaving the grid alone keeps it offscreen.
+                            gridScope.launch { gridState.scrollToItem(0) }
+                            true
+                        } else false
+                    },
                     onClick = { onOpenDetail(card, index) },
                     rank = if (showRank) index + 1 + (page.currentPage - 1) * 20 else null,
                     focusRequester = when {

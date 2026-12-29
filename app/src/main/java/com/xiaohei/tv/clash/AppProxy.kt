@@ -1,5 +1,8 @@
 package com.xiaohei.tv.clash
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import java.io.IOException
@@ -28,6 +31,7 @@ internal data class AppProxyEndpoint(val port: Int, val password: String) {
 }
 
 internal object AppProxy {
+    private val cleanup = CoroutineScope(Dispatchers.IO)
     private val pools = java.util.WeakHashMap<okhttp3.ConnectionPool, String>()
     private val system = ProxySelector.getDefault()
 
@@ -35,7 +39,8 @@ internal object AppProxy {
     var endpoint: AppProxyEndpoint? = null
         set(value) {
             field = value
-            evict(enabledSources)
+            val ids = enabledSources
+            if (ids.isNotEmpty()) cleanup.launch { evict(ids) }
         }
 
     @Volatile

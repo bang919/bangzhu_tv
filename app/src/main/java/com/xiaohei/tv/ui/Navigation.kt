@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -106,6 +107,7 @@ private val VpnError = Color(0xFFFF6B6B)
 
 @Composable
 fun TopNav(
+    currentTabFocus: FocusRequester,
     current: MainTab,
     tabs: List<MainTab>,
     clashPhase: ClashPhase,
@@ -155,11 +157,9 @@ fun TopNav(
                     label = tab.label,
                     selected = tab == current,
                     onClick = { onSelect(tab) },
-                    modifier = if (index == tabs.lastIndex) {
-                        Modifier.focusProperties { right = searchFocus }
-                    } else {
-                        Modifier
-                    },
+                    modifier = Modifier
+                        .then(if (tab == current) Modifier.focusRequester(currentTabFocus) else Modifier)
+                        .focusProperties { if (index == tabs.lastIndex) right = searchFocus },
                 )
             }
         }
