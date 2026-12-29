@@ -4,7 +4,6 @@ import android.content.Context
 import com.xiaohei.tv.clash.ClashController
 import com.xiaohei.tv.data.local.HistoryDatabase
 import com.xiaohei.tv.data.provider.ProviderRegistry
-import com.xiaohei.tv.data.provider.ModuProvider
 import com.xiaohei.tv.data.provider.DiediaoProvider
 import com.xiaohei.tv.data.provider.YouKnowProvider
 import com.xiaohei.tv.data.provider.XiaoheimiProvider
@@ -23,12 +22,11 @@ class AppContainer(context: Context) {
     // 接入新站点：实现 MediaProvider 后加入此列表即可。
     val providers = ProviderRegistry(
         listOf(
+            DiediaoProvider(),
             XiaoheimiProvider(http),
             GazeProvider(SiteHttpClient("gaze"), gaze),
             HongguoProvider(),
-            ModuProvider(SiteHttpClient("modu")),
             YouKnowProvider(),
-            DiediaoProvider(),
         )
     )
     val repository = MediaRepository(providers)

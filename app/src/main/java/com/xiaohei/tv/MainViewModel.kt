@@ -2,6 +2,7 @@ package com.xiaohei.tv
 
 import com.xiaohei.tv.clash.AppProxy
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.map
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -84,6 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val history: StateFlow<List<HistoryEntry>> = container.historyDao.observeAll()
+        .map { entries -> entries.filterNot { it.providerId == "modu" } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val settings: StateFlow<AppSettings> = settingsStore.data

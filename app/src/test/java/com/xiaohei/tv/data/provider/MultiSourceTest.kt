@@ -14,7 +14,7 @@ class MultiSourceTest {
     @Test fun sameIdAcrossSitesKeepsItsSourceAndPartialFailuresDoNotEraseResults() = runBlocking {
         val barrier = CompletableDeferred<Unit>()
         val calls = mutableListOf<String>()
-        fun provider(key: String) = object : MediaProvider by ModuProvider({ error("unexpected") }) {
+        fun provider(key: String) = object : MediaProvider by CatalogProvider(key, key, "https://example.org", { _, _ -> error("unexpected") }) {
             override val id = key
             override val name = key
             override suspend fun searchPage(keyword: String, page: Int): SearchPage {

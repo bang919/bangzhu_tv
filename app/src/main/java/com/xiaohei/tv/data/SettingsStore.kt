@@ -63,7 +63,7 @@ class SettingsStore(private val context: Context) {
     val data: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val defaultWindow = VpnTimeWindow()
         AppSettings(
-            vpnProviderIds = prefs[Keys.VPN_SOURCES].orEmpty(),
+            vpnProviderIds = prefs[Keys.VPN_SOURCES].orEmpty() - "modu",
             vpnEnabled = prefs[Keys.VPN_ENABLED] ?: false,
             vpnConfigured = Keys.VPN_ENABLED in prefs,
             subscriptionName = prefs[Keys.NAME] ?: DEFAULT_SUBSCRIPTION_NAME,
@@ -73,7 +73,7 @@ class SettingsStore(private val context: Context) {
                 end = prefs[Keys.VPN_END_MINUTE].toVpnTime() ?: defaultWindow.end,
             ),
             autoConnect = prefs[Keys.AUTO_CONNECT] ?: false,
-            providerId = prefs[Keys.PROVIDER_ID] ?: "",
+            providerId = prefs[Keys.PROVIDER_ID].orEmpty().takeUnless { it == "modu" }.orEmpty(),
             groupSelections = prefs[Keys.SELECTIONS]?.let { raw ->
                 runCatching { json.decodeFromString(selectionSerializer, raw) }.getOrDefault(emptyMap())
             } ?: emptyMap(),
