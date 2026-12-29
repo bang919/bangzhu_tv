@@ -169,7 +169,7 @@ fun SearchScreen(
         val pending = ids.toMutableSet()
         val next = mutableSetOf<String>()
         val failures = mutableListOf<String>()
-        var homeOnly = false
+        val limited = mutableListOf<String>()
         val cards = mutableListOf<VideoCard>()
         ui.state = LoadState.Loading
         ui.hasMore = false
@@ -181,12 +181,12 @@ fun SearchScreen(
                 val page = result.page
                 if (page == null) failures += result.provider.name else {
                     if (page.hasMore) next += result.provider.id
-                    homeOnly = homeOnly || result.homeOnly
+                    if (result.limitedSearch) limited += result.provider.name
                     cards += page.items
                 }
                 ui.searchStatus = buildList {
                     if (pending.isNotEmpty()) add("搜索中 ${ids.size - pending.size}/${ids.size}")
-                    if (homeOnly) add("YouKnow 仅查首页")
+                    if (limited.isNotEmpty()) add("${limited.joinToString("、")} 仅查首页和近期浏览的分类页")
                     if (failures.isNotEmpty()) add("${failures.joinToString("、")} 暂不可用")
                 }.joinToString(" · ")
                 if (cards.isNotEmpty() || pending.isEmpty()) {

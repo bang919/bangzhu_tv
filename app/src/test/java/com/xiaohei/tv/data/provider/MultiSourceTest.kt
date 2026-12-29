@@ -11,6 +11,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MultiSourceTest {
+    @Test fun cantonesePreservesHongKongPagination() = runBlocking {
+        val site = CatalogProvider("diediao", "碟调电影", "https://crjyksw.com") { url, _ ->
+            assertFalse(url.contains("#"))
+            """<a class="macplus-vodlist__thumb" href="/voddetail/1.html" title="剧粤语"></a>
+               <a class="macplus-vodlist__thumb" href="/voddetail/2.html" title="剧国语"></a>
+               <a href="/vodtype/14-56.html">尾页</a>"""
+        }
+        val page = site.loadCategory(VideoType.SERIES, "/vodtype/14.html#粤语")
+        assertEquals(56, page.totalPages)
+        assertEquals("香港剧", page.filters.first().selectedLabel)
+        assertEquals("剧粤语", page.items.single().title)
+        assertEquals("/vodtype/14-2.html#粤语", page.nextHref)
+    }
+
+    @Test fun youKnowRankTabs() = runBlocking {
+        val site = CatalogProvider("youknow", "YouKnow", "https://m.youknow.tv") { _, _ ->
+            """<div class="module"><span class="module-tab-item" data-dropdown-value="周榜"></span>
+               <div class="module-main"><a href="/d/1/" title="剧"></a></div></div>"""
+        }
+        val page = site.loadCategory(VideoType.SERIES, "/t/1/#周榜")
+        assertEquals("周榜", page.filters.single().selectedLabel)
+        assertEquals("剧", page.items.single().title)
+    }
+
+
     @Test fun sameIdAcrossSitesKeepsItsSourceAndPartialFailuresDoNotEraseResults() = runBlocking {
         val barrier = CompletableDeferred<Unit>()
         val calls = mutableListOf<String>()

@@ -85,19 +85,80 @@ open class CatalogProvider internal constructor(
         return if (youKnow) "/t/$key/" else "/vodtype/$key.html"
     }
 
+    private val series = linkedMapOf(
+        13 to "国产剧", 14 to "香港剧", 15 to "台湾剧", 16 to "日本剧",
+        22 to "韩国剧", 23 to "泰国剧", 24 to "欧美剧", 25 to "海外剧",
+    )
+    private val movies = linkedMapOf(
+        6 to "动作", 7 to "喜剧", 8 to "爱情", 9 to "科幻", 10 to "恐怖",
+        11 to "剧情", 12 to "战争", 21 to "纪录", 26 to "动画",
+    )
+
     override suspend fun loadCategory(type: VideoType, href: String?): CategoryPage {
-        val first = categoryHref(type, CategorySort.LATEST)
-        val key = types.getValue(type)
-        val pattern = Regex("/vodtype/$key-(\\d+)\\.html")
-        fun number(link: String?) = pattern.matchEntire(link.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
-        val page = if (youKnow) 1 else number(href) ?: 1
-        fun path(n: Int) = if (n == 1) first else "/vodtype/$key-$n.html"
-        val doc = document(path(page))
-        val items = cards(doc, type.label)
-        if (items.isEmpty()) throw IOException("${name}分类加载失败")
-        val pages = if (youKnow) 1 else doc.select("a.page_link").mapNotNull { number(it.attr("href")) }.maxOrNull() ?: page
-        return CategoryPage(key, type.label, items, emptyList(), path(page), page, maxOf(page, pages),
-            if (page > 1) path(page - 1) else null, if (page < pages) path(page + 1) else null)
+        val key = types[type] ?: throw UnsupportedFeatureException()
+        if (youKnow) return youKnowCategory(type, key, href)
+        val groups = when (type) {
+            VideoType.SERIES -> series
+            VideoType.MOVIE -> movies
+            else -> emptyMap()
+        }
+        val categories = mapOf(key to "全部") + groups
+        val pattern = Regex("""/vodtype/(\d+)(?:-(\d+))?\.html""")
+        fun parts(link: String?) = pattern.matchEntire(link.orEmpty().substringBefore('#'))?.groupValues
+        val match = parts(href)
+        val selected = match?.get(1)?.toIntOrNull()?.takeIf { it in categories } ?: key
+        val page = match?.get(2)?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val languages = listOf("全部", "粤语", "国语")
+        val language = href?.substringAfter('#', "")?.takeIf { it in languages } ?: "全部"
+        fun path(id: Int, n: Int) = "/vodtype/$id" + (if (n == 1) "" else "-$n") + ".html"
+        fun link(id: Int, n: Int, lang: String) = path(id, n) + if (lang == "全部") "" else "#$lang"
+        val doc = document(path(selected, page))
+        val all = cards(doc, groups[selected] ?: type.label)
+        if (all.isEmpty()) throw IOException("碟调电影分类加载失败")
+        val items = all.filter { language == "全部" || it.title.contains(language) }
+        val pages = doc.select("a.page_link, a[href^=/vodtype/]").mapNotNull {
+            parts(it.attr("href"))?.takeIf { p -> p[1] == selected.toString() }?.get(2)?.toIntOrNull()
+        }.maxOrNull()?.coerceAtLeast(page) ?: page
+        val filters = buildList {
+            if (groups.isNotEmpty()) add(FilterGroup("分类", categories.map { (id, label) ->
+                FilterOption(label, link(id, 1, "全部"), id == selected)
+            }))
+            if (groups.isNotEmpty()) add(FilterGroup("片名语言", languages.map { lang ->
+                val target = if (type == VideoType.SERIES && selected == key && lang == "粤语") 14 else selected
+                FilterOption(lang, link(target, if (target == selected) page else 1, lang), lang == language)
+            }))
+            if (pages > 1) {
+                val jumps = listOf(1, page - 50, page - 10, page - 1, page, page + 1, page + 10, page + 50, pages)
+                add(FilterGroup("跳页", jumps.distinct().filter { it in 1..pages }.map {
+                    FilterOption("第${it}页", link(selected, it, language), it == page)
+                }))
+            }
+        }
+        return CategoryPage(selected, type.label, items, filters, link(selected, page, language), page, pages,
+            if (page > 1) link(selected, page - 1, language) else null,
+            if (page < pages) link(selected, page + 1, language) else null)
+    }
+
+    private suspend fun youKnowCategory(type: VideoType, key: Int, href: String?): CategoryPage {
+        val path = "/t/$key/"
+        val doc = document(path)
+        val sections = linkedMapOf("全部" to cards(doc, type.label))
+        if (sections.getValue("全部").isEmpty()) throw IOException("YouKnow 分类加载失败")
+        doc.select(".module").forEach { group ->
+            val title = group.selectFirst(".module-title span")?.ownText()?.trim().orEmpty()
+            val tabs = group.select(".module-tab-item").map { it.attr("data-dropdown-value") }
+            group.select(".module-main").forEachIndexed { index, row ->
+                val label = tabs.getOrNull(index) ?: title
+                val items = cards(row, type.label)
+                if (label.isNotBlank() && items.isNotEmpty()) sections[label] = items
+            }
+        }
+        val selected = href?.substringAfter('#', "")?.takeIf { it in sections } ?: "全部"
+        fun link(label: String) = if (label == "全部") path else "$path#$label"
+        val filters = if (sections.size == 1) emptyList() else listOf(FilterGroup("栏目", sections.keys.map {
+            FilterOption(it, link(it), it == selected)
+        }))
+        return CategoryPage(key, type.label, sections.getValue(selected), filters, link(selected), 1, 1, null, null)
     }
 
     override suspend fun loadRanking(type: VideoType, sort: RankingSort, href: String?): CategoryPage =
@@ -118,7 +179,7 @@ open class CatalogProvider internal constructor(
             url.encodedPath + suffix
         }
         val doc = document(path)
-        if (doc.title().contains("验证") || doc.title().contains("Just a moment")) throw IOException("${name}需要验证")
+        if (doc.text().isBlank() || doc.title().contains("验证") || doc.title().contains("Just a moment")) throw IOException("${name}需要验证")
         val items = if (youKnow) cards(doc.selectFirst(".module-search") ?: doc)
             else doc.select(".macplus-vodlist__media.sea").flatMap { cards(it) }
         return SearchPage(items, doc.select("a[href]").any {

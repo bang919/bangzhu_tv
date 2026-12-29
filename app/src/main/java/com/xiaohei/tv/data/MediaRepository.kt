@@ -11,7 +11,7 @@ import com.xiaohei.tv.data.model.VideoCard
 import com.xiaohei.tv.data.model.VideoDetail
 import com.xiaohei.tv.data.model.VideoType
 import com.xiaohei.tv.data.provider.MediaProvider
-import com.xiaohei.tv.data.provider.YouKnowProvider
+import com.xiaohei.tv.data.provider.CatalogProvider
 import com.xiaohei.tv.data.model.SearchPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.channelFlow
@@ -190,7 +190,7 @@ class MediaRepository(private val providers: ProviderRegistry) {
     data class SearchResult(
         val provider: ProviderInfo,
         val page: SearchPage?,
-        val homeOnly: Boolean = false,
+        val limitedSearch: Boolean = false,
     )
 
     fun searchAll(keyword: String, page: Int, sourceIds: Set<String>, beforeSearch: suspend (String) -> Unit = {}) = channelFlow {
@@ -199,16 +199,20 @@ class MediaRepository(private val providers: ProviderRegistry) {
         providerInfos.filter { it.id in sourceIds }.forEach { info ->
             val provider = providers.find(info.id)
             launch(Dispatchers.IO) {
-                var homeOnly = false
+                var limitedSearch = false
                 val result = try {
                     withTimeoutOrNull(15_000) {
                         beforeSearch(info.id)
                         try {
                             provider.searchPage(query, page)
                         } catch (e: IOException) {
-                            if (provider !is YouKnowProvider || page != 1) throw e
-                            val matches = provider.searchHome(query)
-                            homeOnly = true
+                            if (provider !is CatalogProvider || page != 1) throw e
+                            val recent = categoryCache.entries
+                                .filter { it.key.startsWith("${provider.id}|") && fresh(it.value.timestamp, CATEGORY_TTL) }
+                                .flatMap { it.value.value.items }
+                                .filter { it.title.contains(query, ignoreCase = true) }
+                            val matches = provider.searchHome(query) + recent
+                            limitedSearch = true
                             SearchPage(matches, false)
                         }
                     }
@@ -218,7 +222,7 @@ class MediaRepository(private val providers: ProviderRegistry) {
                     null
                 }
                 val stamped = result?.copy(items = result.items.distinctBy { it.id }.map { it.stamp(provider) })
-                send(SearchResult(info, stamped, homeOnly))
+                send(SearchResult(info, stamped, limitedSearch))
             }
         }
     }

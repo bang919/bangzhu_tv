@@ -633,7 +633,10 @@ fun TvFilterBar(
             Spacer(Modifier.height(8.dp))
             val selectedIndex = expanded.options.indexOfFirst { it.selected }
                 .let { if (it >= 0) it else 0 }
+            val optionState = androidx.compose.foundation.lazy.rememberLazyListState(selectedIndex)
+            LaunchedEffect(expanded.key, selectedIndex) { optionState.scrollToItem(selectedIndex) }
             LazyRow(
+                state = optionState,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
