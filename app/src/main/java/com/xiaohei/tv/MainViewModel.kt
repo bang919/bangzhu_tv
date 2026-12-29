@@ -87,7 +87,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val settings: StateFlow<AppSettings> = settingsStore.data
-        .onEach { AppProxy.enabledSources = if (it.vpnEnabled) it.vpnProviderIds else emptySet() }
+        .onEach { settings ->
+            // Evicting idle HTTPS connections can perform TLS shutdown on the calling thread.
+            withContext(Dispatchers.IO) {
+                AppProxy.enabledSources = if (settings.vpnEnabled) settings.vpnProviderIds else emptySet()
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
     val clashStatus: StateFlow<ClashStatus> = clash.status
